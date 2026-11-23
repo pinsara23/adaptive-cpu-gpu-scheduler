@@ -17,13 +17,18 @@ namespace filters {
         return output;
     }
 
+    cv::Mat apply_gray(const cv::Mat& input) {
+        if (input.channels() == 1) return input;          // already gray: shares the data
+        cv::Mat gray;
+        cv::cvtColor(input, gray, cv::COLOR_BGR2GRAY);
+        return gray;
+    }
+
     cv::Mat apply_clahe(const cv::Mat& input) {
-        cv::Mat gray, output;
-        if (input.channels() == 3) {
-            cv::cvtColor(input, gray, cv::COLOR_BGR2GRAY);
-        } else {
-            gray = input.clone();
-        }
+        // Still accepts BGR (converts first). For gray input the old code cloned it;
+        // CLAHE writes a new output and never modifies its input, so the clone is dropped.
+        const cv::Mat gray = apply_gray(input);
+        cv::Mat output;
         cv::Ptr<cv::CLAHE> clahe = cv::createCLAHE(2.0, cv::Size(8, 8));
         clahe->apply(gray, output);
         return output;

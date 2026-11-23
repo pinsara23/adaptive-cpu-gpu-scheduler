@@ -7,6 +7,8 @@ namespace filters {
     // the target size and type, OpenCV reuses its buffer (e.g. pinned GPU staging memory).
     void resize_into(const cv::Mat& input, cv::Mat& output, int width, int height);
     cv::Mat apply_blur(const cv::Mat& input);
+    // BGR -> gray (cv::COLOR_BGR2GRAY). A 1-channel input is returned as-is (no copy).
+    cv::Mat apply_gray(const cv::Mat& input);
     cv::Mat apply_clahe(const cv::Mat& input);
     cv::Mat apply_sobel(const cv::Mat& input);
     cv::Mat apply_sharpen(const cv::Mat& input);

@@ -1,12 +1,14 @@
 #include "cpu_pipeline.hpp"
 #include "filters.hpp"
 
-cv::Mat process_tail_cpu(const cv::Mat& blurred,
-                         int frame_id,
-                         TraceManager& tracer,
-                         const std::string& resource) {
+cv::Mat process_tail_gray_cpu(const cv::Mat& gray,
+                              int frame_id,
+                              TraceManager& tracer,
+                              const std::string& resource) {
+    CV_Assert(gray.type() == CV_8UC1);
+
     tracer.recordEvent(frame_id, "clahe", "start", resource);
-    cv::Mat clahe = filters::apply_clahe(blurred);
+    cv::Mat clahe = filters::apply_clahe(gray);
     tracer.recordEvent(frame_id, "clahe", "end", resource);
 
     tracer.recordEvent(frame_id, "sobel", "start", resource);
@@ -18,6 +20,19 @@ cv::Mat process_tail_cpu(const cv::Mat& blurred,
     tracer.recordEvent(frame_id, "sharpen", "end", resource);
 
     return sharp;
+}
+
+cv::Mat process_tail_cpu(const cv::Mat& blurred,
+                         int frame_id,
+                         TraceManager& tracer,
+                         const std::string& resource) {
+    CV_Assert(blurred.type() == CV_8UC3);
+
+    tracer.recordEvent(frame_id, "gray", "start", resource);
+    cv::Mat gray = filters::apply_gray(blurred);
+    tracer.recordEvent(frame_id, "gray", "end", resource);
+
+    return process_tail_gray_cpu(gray, frame_id, tracer, resource);
 }
 
 cv::Mat process_frame_cpu(const cv::Mat& input,

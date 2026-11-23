@@ -3,7 +3,7 @@
 #include <opencv2/core.hpp>
 #include "trace_manager.hpp"
 
-// Runs Resize -> Blur -> CLAHE -> Sobel -> Sharpen on one frame (CPU).
+// Runs Gray -> CLAHE -> Sobel -> Sharpen on an already-blurred BGR frame (CPU).
 // Emits the same start/end trace events as the original inline code.
 // `resource` labels the executing worker in the trace (e.g. "CPU_W2").
 cv::Mat process_frame_cpu(const cv::Mat& input,
@@ -13,10 +13,18 @@ cv::Mat process_frame_cpu(const cv::Mat& input,
                           int width,
                           int height);
 
-// Runs CLAHE -> Sobel -> Sharpen on an already-blurred frame (CPU).
+// Runs Gray -> CLAHE -> Sobel -> Sharpen on an already-blurred BGR frame (CPU).
 // Shared by process_frame_cpu and by GPU algorithms that blur on the GPU, so the
 // stages after blur are the same code in every algorithm.
 cv::Mat process_tail_cpu(const cv::Mat& blurred,
                          int frame_id,
                          TraceManager& tracer,
                          const std::string& resource);
+
+// Runs CLAHE -> Sobel -> Sharpen on an already-blurred GRAY frame (CV_8UC1).
+// Used directly by GPU modes that return gray (blur+gray fused on the GPU), and by
+// process_tail_cpu after its BGR->gray step.
+cv::Mat process_tail_gray_cpu(const cv::Mat& gray,
+                              int frame_id,
+                              TraceManager& tracer,
+                              const std::string& resource);

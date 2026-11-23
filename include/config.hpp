@@ -1,4 +1,5 @@
 #pragma once
+#include "gpu_mode.hpp"
 
 namespace config {
     // Working resolution for the CPU pipeline. One definition for the whole project.
@@ -13,4 +14,7 @@ namespace config {
     // Compute-only benchmarking mode (--no-encode): frames are fully processed
     // but never written. Default false, so normal runs are unchanged.
     inline bool no_encode = false;
+
+    // GPU placement for A6-A8 (--gpu=blur|blurgray). Default = blur (Stage 5 behaviour).
+    inline GpuMode gpu_mode = GpuMode::Blur;
 }

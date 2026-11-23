@@ -33,7 +33,14 @@ int main(int argc, char** argv) {
 
     int out = 1;
     for (int i = 1; i < argc; ++i) {
-        if (std::string(argv[i]) == "--no-encode") config::no_encode = true;
+        const std::string a = argv[i];
+        if (a == "--no-encode") config::no_encode = true;
+        else if (a.rfind("--gpu=", 0) == 0) {
+            if (!parse_gpu_mode(a.substr(6), config::gpu_mode)) {
+                cerr << "Error: unknown GPU mode '" << a.substr(6) << "' (use --gpu=blur or --gpu=blurgray)\n";
+                return -1;
+            }
+        }
         else argv[out++] = argv[i];
     }
     argc = out;
@@ -151,7 +158,7 @@ int main(int argc, char** argv) {
     }
     else {
         cerr << "Error: Unknown algorithm identifier '" << algo << "'\n";
-        cerr << "Usage: ./video_pipeline [A0..A8|CUDA_INFO|TOPO|PCIE_BENCH|BLUR_CHECK [tol]]\n";
+        cerr << "Usage: ./video_pipeline [A0..A8 [--gpu=blur|blurgray]|CUDA_INFO|TOPO|PCIE_BENCH|BLUR_CHECK [tol]|GRAY_CHECK [tol]] [--no-encode]\n";
         return -1;
     }
 

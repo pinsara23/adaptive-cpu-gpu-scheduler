@@ -651,7 +651,9 @@ double median_of(std::vector<double> v) {
 // blur runs on the GPU (GpuBlur5, bit-identical to cv::GaussianBlur). One thread, one
 // CUDA stream, synchronous: the CPU waits while the GPU works (no CPU-GPU overlap).
 void run_a6_gpu_pipeline(const std::string& input_path, const std::string& output_path) {
-    std::cout << "Executing A6: Single-Stream GPU Pipeline (blur on GPU)...\n";
+
+    std::cout << "Executing A6: Single-Stream GPU Pipeline (GPU mode: "
+              << gpu_mode_name(config::gpu_mode) << ")...\n";
     TraceManager tracer("../traces/a6_trace.csv");
 
     cv::VideoCapture cap(input_path);
@@ -673,10 +675,11 @@ void run_a6_gpu_pipeline(const std::string& input_path, const std::string& outpu
 
     // GPU setup, excluded from timing like the writer setup. Allocating the pinned and
     // device buffers also creates the CUDA context.
+    const GpuMode mode = config::gpu_mode;
     const auto setup_t0 = std::chrono::steady_clock::now();
-    GpuBlur5 gpu(W, H, 3);
-    cv::Mat staged(H, W, CV_8UC3, gpu.host_in());    // resize writes here (pinned)
-    cv::Mat blurred(H, W, CV_8UC3, gpu.host_out());  // GPU result lands here (pinned)
+    GpuBlur5 gpu(W, H, 3, true, mode);
+    cv::Mat staged(H, W, CV_8UC3, gpu.host_in());                                // resize writes here (pinned)
+    cv::Mat gpu_result(H, W, CV_8UC(gpu_out_channels(mode)), gpu.host_out());   // BGR or gray (pinned)
     staged.setTo(cv::Scalar::all(0));
     gpu.run_sync();   // warm-up: one-time costs (e.g. kernel loading) stay out of the timing
     const double setup_s = std::chrono::duration<double>(
@@ -708,7 +711,7 @@ void run_a6_gpu_pipeline(const std::string& input_path, const std::string& outpu
 
         // Reading the pinned output directly is safe only because A6 is sequential:
         // the next run_sync cannot overwrite it before these CPU stages finish.
-        cv::Mat out = process_tail_cpu(blurred, current_frame_id, tracer, "CPU_MAIN");
+        cv::Mat out = process_tail_after_gpu(gpu_result, mode, current_frame_id, tracer, "CPU_MAIN");
 
         tracer.recordEvent(current_frame_id, "encode", "start", "CPU_MAIN");
         if (!config::no_encode) writer.write(out);
@@ -753,8 +756,8 @@ void run_a6_gpu_pipeline(const std::string& input_path, const std::string& outpu
     std::cout << "Loop Time:    " << loop_elapsed.count() << " seconds\n";
     std::cout << "Total Time:   " << elapsed.count() << " seconds\n";
     std::cout << "GPU Setup Time: " << setup_s << " seconds (excluded from Total Time)\n";
-    std::printf("GPU blur per frame (median, CUDA events): H2D %.3f ms, kernels %.3f ms, "
-                "D2H %.3f ms, wall %.3f ms\n",
+    std::printf("GPU %s per frame (median, CUDA events): H2D %.3f ms, kernels %.3f ms, "
+                "D2H %.3f ms, wall %.3f ms\n", gpu_mode_name(mode),
                 median_of(h2d), median_of(kern), median_of(d2h), median_of(wall));
 }
 
@@ -765,7 +768,7 @@ void run_a6_gpu_pipeline(const std::string& input_path, const std::string& outpu
 void run_a7_multistream_pipeline(const std::string& input_path, const std::string& output_path,
                                  int num_workers, int num_slots) {
     std::cout << "Executing A7: Multi-Stream GPU Pipeline (" << num_workers << " workers, "
-              << num_slots << " GPU slots)...\n";
+              << num_slots << " GPU slots, GPU mode: " << gpu_mode_name(config::gpu_mode) << ")...\n";
     TraceManager tracer("../traces/a7_trace.csv");
 
     cv::VideoCapture cap(input_path);
@@ -786,16 +789,19 @@ void run_a7_multistream_pipeline(const std::string& input_path, const std::strin
 
     // GPU setup (excluded from Total Time, reported separately): S slots (stream + device
     // buffers), one pinned input/output pair per worker, one warm-up frame per slot.
+    const GpuMode mode = config::gpu_mode;
     const auto setup_t0 = std::chrono::steady_clock::now();
-    GpuSlotPool pool(num_slots, W, H, 3);
-    const size_t bytes = static_cast<size_t>(W) * H * 3;
+    GpuSlotPool pool(num_slots, W, H, 3, mode);
+    const size_t in_bytes = static_cast<size_t>(W) * H * 3;
+    const size_t out_bytes = pool.out_bytes();
     std::vector<std::unique_ptr<PinnedBuffer>> pin_in, pin_out;
     for (int w = 0; w < num_workers; ++w) {
-        pin_in.push_back(std::make_unique<PinnedBuffer>(bytes));
-        pin_out.push_back(std::make_unique<PinnedBuffer>(bytes));
+        pin_in.push_back(std::make_unique<PinnedBuffer>(in_bytes));
+        pin_out.push_back(std::make_unique<PinnedBuffer>(out_bytes));
     }
-    std::memset(pin_in[0]->data(), 0, bytes);
+    std::memset(pin_in[0]->data(), 0, in_bytes);
     for (int s = 0; s < num_slots; ++s) pool.slot(s).run_sync(pin_in[0]->data(), pin_out[0]->data());
+    
     const double setup_s = std::chrono::duration<double>(
         std::chrono::steady_clock::now() - setup_t0).count();
 
@@ -809,7 +815,7 @@ void run_a7_multistream_pipeline(const std::string& input_path, const std::strin
         try {
             const std::string name = "CPU_W" + std::to_string(worker_id);
             cv::Mat staged(H, W, CV_8UC3, pin_in[worker_id]->data());    // this worker's pinned input
-            cv::Mat blurred(H, W, CV_8UC3, pin_out[worker_id]->data());  // this worker's pinned output
+            cv::Mat gpu_result(H, W, CV_8UC(gpu_out_channels(mode)), pin_out[worker_id]->data());
             auto& my_records = records[worker_id];
             FrameTask task;
 
@@ -828,14 +834,14 @@ void run_a7_multistream_pipeline(const std::string& input_path, const std::strin
                 tracer.recordEvent(task.frame_id, "gpu_wait", "end", name);
 
                 tracer.recordEvent(task.frame_id, "blur", "start", slot_names[s]);
-                const GpuBlurTimings t = pool.slot(s).run_sync(staged.data, blurred.data);
+                const GpuBlurTimings t = pool.slot(s).run_sync(staged.data, gpu_result.data);
                 pool.release(s);
                 tracer.recordEvent(task.frame_id, "blur", "end", slot_names[s]);
                 my_records.push_back({task.frame_id, worker_id, s, wait_ms, t});
 
-                // `blurred` is reused only by this worker's next frame, after this tail
+                // `gpu_result` is reused only by this worker's next frame, after this tail
                 // finishes; the tail writes new images, so output_frame never aliases it.
-                task.output_frame = process_tail_cpu(blurred, task.frame_id, tracer, name);
+                task.output_frame = process_tail_after_gpu(gpu_result, mode, task.frame_id, tracer, name);
                 reorder.push_and_write(std::move(task));
             }
         } catch (const std::exception& e) {
@@ -909,8 +915,8 @@ void run_a7_multistream_pipeline(const std::string& input_path, const std::strin
     std::cout << "Frames Emitted: " << reorder.frames_emitted() << "\n";
     std::cout << "Total Time:   " << elapsed.count() << " seconds\n";
     std::cout << "GPU Setup Time: " << setup_s << " seconds (excluded from Total Time)\n";
-    std::printf("GPU blur per frame (median, CUDA events): H2D %.3f ms, kernels %.3f ms, "
-                "D2H %.3f ms, wall %.3f ms\n",
+    std::printf("GPU %s per frame (median, CUDA events): H2D %.3f ms, kernels %.3f ms, "
+                "D2H %.3f ms, wall %.3f ms\n", gpu_mode_name(mode),
                 median_of(h2d), median_of(kern), median_of(d2h), median_of(wall));
     std::printf("GPU slot wait per frame: mean %.3f ms, median %.3f ms (max frames on GPU: %d)\n",
                 wait_mean, median_of(waits), std::min(num_workers, num_slots));

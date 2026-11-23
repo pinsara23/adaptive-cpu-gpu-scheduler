@@ -13,13 +13,17 @@
 // semaphore built from a mutex, a condition variable and a free list).
 class GpuSlotPool {
 public:
-    GpuSlotPool(int num_slots, int width, int height, int channels) {
+    GpuSlotPool(int num_slots, int width, int height, int channels,
+                GpuMode mode = GpuMode::Blur) {
         if (num_slots < 1) throw std::invalid_argument("GpuSlotPool: need >= 1 slot");
         for (int i = 0; i < num_slots; ++i) {
-            slots_.push_back(std::make_unique<GpuBlur5>(width, height, channels, false));
+            slots_.push_back(std::make_unique<GpuBlur5>(width, height, channels, false, mode));
             free_.push_back(i);
         }
     }
+
+    // Host output bytes every slot writes (all slots share one mode).
+    size_t out_bytes() const { return slots_.front()->out_bytes(); }
 
     int size() const { return static_cast<int>(slots_.size()); }
 

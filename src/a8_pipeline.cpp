@@ -121,15 +121,16 @@ void run_a8_stage_pipeline(const std::string& input_path, const std::string& out
     const int slack = env_int("HPC_A8_SLACK", config::A8_POOL_SLACK);
     if (slack < 0) throw std::invalid_argument("HPC_A8_SLACK must be >= 0");
     const int K = num_resize + S + num_tail + slack;
-    
+    const GpuMode mode = config::gpu_mode;
+
     // Pinning is opt-in (Stage 6 finding): the plain P-then-E order put tail workers, and with
     // them the serial encode, on E-cores (full mode ~13% slower, compute-only no gain).
     // Default = unpinned, like A4/A7. HPC_A8_PIN=1 enables cpu_assignment_order() placement.
     const bool pin = env_int("HPC_A8_PIN", 0) != 0;
-    
+
     std::cout << "Executing A8: CPU-GPU Stage Pipeline (" << num_tail << " tail workers, "
               << num_resize << " resize workers, " << S << " GPU streams, " << K
-              << " pinned pairs)...\n";
+              << " pinned pairs, GPU mode: " << gpu_mode_name(mode) << ")...\n";
     TraceManager tracer("../traces/a8_trace.csv");
 
     cv::VideoCapture cap(input_path);
@@ -168,9 +169,9 @@ void run_a8_stage_pipeline(const std::string& input_path, const std::string& out
     // GPU setup (excluded from Total Time, reported separately): S slots (stream + device
     // buffers), K pinned pairs (allocated and touched), one warm-up frame per slot.
     const auto setup_t0 = Clock::now();
-    GpuSlotPool slots(S, W, H, 3);
-    const size_t bytes = static_cast<size_t>(W) * H * 3;
-    PinnedPairPool pairs(K, bytes);
+        GpuSlotPool slots(S, W, H, 3, mode);
+    const size_t in_bytes = static_cast<size_t>(W) * H * 3;
+    PinnedPairPool pairs(K, in_bytes, slots.out_bytes());
     for (int s = 0; s < S; ++s) slots.slot(s).run_sync(pairs.in(0), pairs.out(0));
     const double setup_s = std::chrono::duration<double>(Clock::now() - setup_t0).count();
 
@@ -287,12 +288,12 @@ void run_a8_stage_pipeline(const std::string& input_path, const std::string& out
                 if (!q3.pop(pkt)) break;
                 const auto t1 = Clock::now();
 
-                cv::Mat blurred(H, W, CV_8UC3, pairs.out(pkt.pair));
+                cv::Mat gpu_result(H, W, CV_8UC(gpu_out_channels(mode)), pairs.out(pkt.pair));
                 FrameTask task;
                 task.frame_id = pkt.frame_id;
                 task.video_timestamp = pkt.video_timestamp;
-                task.output_frame = process_tail_cpu(blurred, pkt.frame_id, tracer, name);
-                CV_Assert(task.output_frame.data != blurred.data);  // tail must not alias the pair
+                task.output_frame = process_tail_after_gpu(gpu_result, mode, pkt.frame_id, tracer, name);
+                CV_Assert(task.output_frame.data != gpu_result.data);  // tail must not alias the pair
                 pairs.release(pkt.pair);   // release BEFORE reorder: a waiting frame holds no pair
                 const auto t2 = Clock::now();
 
@@ -372,8 +373,8 @@ void run_a8_stage_pipeline(const std::string& input_path, const std::string& out
     std::cout << "Frames Emitted: " << reorder.frames_emitted() << "\n";
     std::cout << "Total Time:   " << elapsed.count() << " seconds\n";
     std::cout << "GPU Setup Time: " << setup_s << " seconds (excluded from Total Time)\n";
-    std::printf("GPU blur per frame (median, CUDA events): H2D %.3f ms, kernels %.3f ms, "
-                "D2H %.3f ms; submit-to-done (host) %.3f ms\n",
+    std::printf("GPU %s per frame (median, CUDA events): H2D %.3f ms, kernels %.3f ms, "
+                "D2H %.3f ms; submit-to-done (host) %.3f ms\n", gpu_mode_name(mode),
                 median_of(h2d), median_of(kern), median_of(d2h), median_of(lat));
 
     // Stage summary: per-frame means; util = busy / (threads x Total Time).

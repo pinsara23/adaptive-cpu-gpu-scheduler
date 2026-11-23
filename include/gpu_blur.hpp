@@ -2,6 +2,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "gpu_mode.hpp"
+
 // Opaque CUDA handle types (identical to cudaStream_t / cudaEvent_t). Declared here
 // so .cpp files compiled by g++ can use this header without including cuda_runtime.h.
 struct CUstream_st;
@@ -28,11 +30,6 @@ private:
     size_t bytes_;
 };
 
-
-// What one GPU slot computes (GPU roadmap step 2). Front (resize on the GPU) comes in 2b.
-//   Blur:     BGR or gray in -> same format out (R1, Stage 5)
-//   BlurGray: BGR in -> blur -> BGR2GRAY -> gray out (R1b); D2H is 1/3 of Blur's
-enum class GpuMode { Blur, BlurGray };
 
 // Intended to equal cv::GaussianBlur(src, dst, Size(5,5), 0) for CV_8UC1 / CV_8UC3:
 // weights [1 4 6 4 1]/16 (separable), BORDER_REFLECT_101, round-to-nearest.

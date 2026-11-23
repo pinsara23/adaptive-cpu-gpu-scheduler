@@ -2,6 +2,7 @@
 #include <string>
 #include <opencv2/core.hpp>
 #include "trace_manager.hpp"
+#include "gpu_mode.hpp"
 
 // Runs Gray -> CLAHE -> Sobel -> Sharpen on an already-blurred BGR frame (CPU).
 // Emits the same start/end trace events as the original inline code.
@@ -28,3 +29,9 @@ cv::Mat process_tail_gray_cpu(const cv::Mat& gray,
                               int frame_id,
                               TraceManager& tracer,
                               const std::string& resource);
+
+// CPU tail after a GPU stage: Blur returns BGR (gray conversion still on the CPU),
+// BlurGray returns gray (tail starts at CLAHE).
+cv::Mat process_tail_after_gpu(const cv::Mat& gpu_out, GpuMode mode,
+                               int frame_id, TraceManager& tracer,
+                               const std::string& resource);

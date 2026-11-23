@@ -13,7 +13,9 @@ if ./video_pipeline CUDA_INFO | grep -q "Built without CUDA"; then
   echo "(CPU-only build: skipping GPU algorithms)"
   has_cuda=0
 else
-  specs+=("A6" "A7 1 1" "A7 4 2" "A7 8 8" "A8 1 1" "A8 6 1" "A8 8 2")
+  specs+=("A6" "A7 1 1" "A7 4 2" "A7 8 8" "A8 1 1" "A8 6 1" "A8 8 2"
+          "A6 --gpu=blurgray" "A7 1 1 --gpu=blurgray" "A7 4 2 --gpu=blurgray" "A7 8 8 --gpu=blurgray"
+          "A8 1 1 --gpu=blurgray" "A8 6 1 --gpu=blurgray" "A8 8 2 --gpu=blurgray")
 fi
 
 fail=0
@@ -34,8 +36,11 @@ for spec in "${specs[@]}"; do
 done
 
 # A8 stress case: no spare pinned pairs (K = R + S + T), maximum buffer reuse.
+# A8 stress case: no spare pinned pairs (K = R + S + T), maximum buffer reuse.
 if [ "$has_cuda" = 1 ]; then
   HPC_A8_SLACK=0 ./video_pipeline A8 8 2 > /tmp/run_A8_stress.log 2>&1
   check "A8 8 2 (HPC_A8_SLACK=0)" /tmp/run_A8_stress.log A8
+  HPC_A8_SLACK=0 ./video_pipeline A8 8 2 --gpu=blurgray > /tmp/run_A8_stress.log 2>&1
+  check "A8 8 2 --gpu=blurgray (HPC_A8_SLACK=0)" /tmp/run_A8_stress.log A8
 fi
 exit $fail

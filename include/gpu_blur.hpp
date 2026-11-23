@@ -28,13 +28,20 @@ private:
     size_t bytes_;
 };
 
+
+// What one GPU slot computes (GPU roadmap step 2). Front (resize on the GPU) comes in 2b.
+//   Blur:     BGR or gray in -> same format out (R1, Stage 5)
+//   BlurGray: BGR in -> blur -> BGR2GRAY -> gray out (R1b); D2H is 1/3 of Blur's
+enum class GpuMode { Blur, BlurGray };
+
 // Intended to equal cv::GaussianBlur(src, dst, Size(5,5), 0) for CV_8UC1 / CV_8UC3:
 // weights [1 4 6 4 1]/16 (separable), BORDER_REFLECT_101, round-to-nearest.
 // Owns device buffers, one CUDA stream and timing events; optionally its own pinned
 // host buffers (own_host_buffers=false: callers pass their own pinned host pointers).
 class GpuBlur5 {
 public:
-    GpuBlur5(int width, int height, int channels, bool own_host_buffers = true);
+    GpuBlur5(int width, int height, int channels, bool own_host_buffers = true, 
+            GpuMode mode = GpuMode::Blur);
     ~GpuBlur5();
     GpuBlur5(const GpuBlur5&) = delete;
     GpuBlur5& operator=(const GpuBlur5&) = delete;
@@ -42,7 +49,9 @@ public:
     // Own pinned host buffers (nullptr if own_host_buffers=false), frame_bytes() each.
     uint8_t* host_in()  { return h_in_; }
     uint8_t* host_out() { return h_out_; }
-    size_t frame_bytes() const { return bytes_; }
+    size_t frame_bytes() const { return bytes_; }      // input bytes (h_in)
+    size_t out_bytes() const { return out_bytes_; }    // output bytes (h_out): W*H in BlurGray
+    GpuMode mode() const { return mode_; }
 
     // Synchronous: copy in, blur, copy out, wait. Throws std::runtime_error on error.
     GpuBlurTimings run_sync();                                  // own host buffers
@@ -57,7 +66,9 @@ public:
 
 private:
     int width_, height_, channels_;
-    size_t bytes_;
+    GpuMode mode_;
+    size_t bytes_;       // input frame bytes
+    size_t out_bytes_;   // output frame bytes
     uint8_t*  h_in_  = nullptr;
     uint8_t*  h_out_ = nullptr;
     uint8_t*  d_in_  = nullptr;

@@ -68,6 +68,37 @@ __global__ void blur5_v(const uint16_t* __restrict__ tmp, uint8_t* __restrict__ 
     }
 }
 
+// Pass 2, R1b: vertical [1 4 6 4 1] on 3-channel sums. Each channel is rounded to 8 bits
+// exactly like blur5_v, THEN converted to gray with the fixed-point form that
+// cv::cvtColor(BGR2GRAY, 8-bit) uses in this OpenCV 4.6 build: B 3735, G 19235, R 9798,
+// sum = 32768 = 1 << 15, round half up. Verified against cvtColor for all 2^24 BGR values
+// (tools/gray_probe.cpp); the 14-bit 1868/9617/4899 form differs in 45,874 cases.
+// Rounding per channel first is what makes this equal cvtColor(GaussianBlur(x)).
+__global__ void blur5_v_gray(const uint16_t* __restrict__ tmp, uint8_t* __restrict__ gray,
+                             int width, int height) {
+    const int x = blockIdx.x * blockDim.x + threadIdx.x;
+    const int y = blockIdx.y * blockDim.y + threadIdx.y;
+    if (x >= width || y >= height) return;
+
+    const size_t stride = static_cast<size_t>(width) * 3;
+    const size_t col = static_cast<size_t>(x) * 3;
+    const size_t r0 = reflect101(y - 2, height) * stride;
+    const size_t r1 = reflect101(y - 1, height) * stride;
+    const size_t r2 = static_cast<size_t>(y) * stride;
+    const size_t r3 = reflect101(y + 1, height) * stride;
+    const size_t r4 = reflect101(y + 2, height) * stride;
+
+    unsigned v[3];   // blurred B, G, R as 8-bit values
+    for (int c = 0; c < 3; ++c) {
+        const size_t i = col + c;
+        const unsigned s = tmp[r0 + i] + 4u * tmp[r1 + i] + 6u * tmp[r2 + i]
+                         + 4u * tmp[r3 + i] + tmp[r4 + i];
+        v[c] = (s + 128u) >> 8;
+    }
+    gray[static_cast<size_t>(y) * width + x] =
+        static_cast<uint8_t>((v[0] * 3735u + v[1] * 19235u + v[2] * 9798u + 16384u) >> 15);
+}
+
 // ------------------------------------------------------------------ PinnedBuffer
 
 PinnedBuffer::PinnedBuffer(size_t bytes) : bytes_(bytes) {
@@ -80,25 +111,26 @@ PinnedBuffer::~PinnedBuffer() {
 
 // ------------------------------------------------------------------ GpuBlur5
 
-GpuBlur5::GpuBlur5(int width, int height, int channels, bool own_host_buffers)
-    : width_(width), height_(height), channels_(channels),
-      bytes_(static_cast<size_t>(width) * height * channels) {
+GpuBlur5::GpuBlur5(int width, int height, int channels, bool own_host_buffers, GpuMode mode)
+    : width_(width), height_(height), channels_(channels), mode_(mode),
+      bytes_(static_cast<size_t>(width) * height * channels),
+      out_bytes_(mode == GpuMode::BlurGray ? static_cast<size_t>(width) * height : bytes_) {
     if (width < 3 || height < 3 || (channels != 1 && channels != 3))
         throw std::invalid_argument("GpuBlur5: need width,height >= 3 and channels 1 or 3");
+    if (mode == GpuMode::BlurGray && channels != 3)
+        throw std::invalid_argument("GpuBlur5: BlurGray needs 3-channel (BGR) input");
     try {
         if (own_host_buffers) {
-            CUDA_CHECK(cudaMallocHost(&h_in_,  bytes_));   // pinned
-            CUDA_CHECK(cudaMallocHost(&h_out_, bytes_));   // pinned
+            CUDA_CHECK(cudaMallocHost(&h_in_,  bytes_));       // pinned
+            CUDA_CHECK(cudaMallocHost(&h_out_, out_bytes_));   // pinned
         }
         CUDA_CHECK(cudaMalloc(&d_in_,  bytes_));
         CUDA_CHECK(cudaMalloc(&d_tmp_, bytes_ * sizeof(uint16_t)));
-        CUDA_CHECK(cudaMalloc(&d_out_, bytes_));
-        // Non-blocking: this stream does not implicitly wait for the legacy default
-        // stream (which the old A8 code still uses).
+        CUDA_CHECK(cudaMalloc(&d_out_, out_bytes_));
         CUDA_CHECK(cudaStreamCreateWithFlags(&stream_, cudaStreamNonBlocking));
         for (auto& e : ev_) CUDA_CHECK(cudaEventCreate(&e));
     } catch (...) {
-        release();   // don't leak what was allocated before the failure
+        release();
         throw;
     }
 }
@@ -127,10 +159,15 @@ void GpuBlur5::enqueue(const uint8_t* h_in, uint8_t* h_out) {
     CUDA_CHECK(cudaEventRecord(ev_[1], stream_));
     blur5_h<<<grid, block, 0, stream_>>>(d_in_, d_tmp_, width_, height_, channels_);
     CUDA_CHECK(cudaGetLastError());   // launch errors (bad configuration)
-    blur5_v<<<grid, block, 0, stream_>>>(d_tmp_, d_out_, width_, height_, channels_);
+    
+    if (mode_ == GpuMode::BlurGray) {
+        blur5_v_gray<<<grid, block, 0, stream_>>>(d_tmp_, d_out_, width_, height_);
+    } else {
+        blur5_v<<<grid, block, 0, stream_>>>(d_tmp_, d_out_, width_, height_, channels_);
+    }
     CUDA_CHECK(cudaGetLastError());
     CUDA_CHECK(cudaEventRecord(ev_[2], stream_));
-    CUDA_CHECK(cudaMemcpyAsync(h_out, d_out_, bytes_, cudaMemcpyDeviceToHost, stream_));
+    CUDA_CHECK(cudaMemcpyAsync(h_out, d_out_, out_bytes_, cudaMemcpyDeviceToHost, stream_));
     CUDA_CHECK(cudaEventRecord(ev_[3], stream_));
 }
 

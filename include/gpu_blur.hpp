@@ -11,6 +11,7 @@ struct CUevent_st;
 
 struct GpuBlurTimings {
     float  h2d_ms;    // CUDA events: host -> device copy
+    float  resize_ms; // CUDA events: resize kernel (Front mode; 0 otherwise)
     float  kernel_ms; // CUDA events: both blur passes
     float  d2h_ms;    // CUDA events: device -> host copy
     double wall_ms;   // host clock around run_sync (0 when using enqueue/wait)
@@ -37,8 +38,10 @@ private:
 // host buffers (own_host_buffers=false: callers pass their own pinned host pointers).
 class GpuBlur5 {
 public:
-    GpuBlur5(int width, int height, int channels, bool own_host_buffers = true, 
-            GpuMode mode = GpuMode::Blur);
+    // Front mode: src_width x src_height is the decoded frame size (h_in), width x height the
+    // working size the GPU resizes to. Other modes ignore src_* (input = working size).
+    GpuBlur5(int width, int height, int channels, bool own_host_buffers = true,
+             GpuMode mode = GpuMode::Blur, int src_width = 0, int src_height = 0);
     ~GpuBlur5();
     GpuBlur5(const GpuBlur5&) = delete;
     GpuBlur5& operator=(const GpuBlur5&) = delete;
@@ -46,9 +49,14 @@ public:
     // Own pinned host buffers (nullptr if own_host_buffers=false), frame_bytes() each.
     uint8_t* host_in()  { return h_in_; }
     uint8_t* host_out() { return h_out_; }
-    size_t frame_bytes() const { return bytes_; }      // input bytes (h_in)
-    size_t out_bytes() const { return out_bytes_; }    // output bytes (h_out): W*H in BlurGray
+    size_t in_bytes() const { return in_bytes_; }      // host input bytes (decoded size in Front)
+    size_t frame_bytes() const { return in_bytes_; }   // same (older name)
+    size_t out_bytes() const { return out_bytes_; }    // host output bytes (W*H when gray)
     GpuMode mode() const { return mode_; }
+
+    // Check helper (Front mode only): synchronously copy the GPU's resized BGR frame
+    // (width*height*3 bytes) to `host`. Call after wait()/run_sync().
+    void download_resized(uint8_t* host);
 
     // Synchronous: copy in, blur, copy out, wait. Throws std::runtime_error on error.
     GpuBlurTimings run_sync();                                  // own host buffers
@@ -64,15 +72,20 @@ public:
 private:
     int width_, height_, channels_;
     GpuMode mode_;
-    size_t bytes_;       // input frame bytes
-    size_t out_bytes_;   // output frame bytes
+    int src_width_, src_height_;
+    size_t bytes_;       // working frame bytes (width*height*channels): d_in_, d_tmp_
+    size_t in_bytes_;    // host input bytes
+    size_t out_bytes_;   // host output bytes
     uint8_t*  h_in_  = nullptr;
     uint8_t*  h_out_ = nullptr;
-    uint8_t*  d_in_  = nullptr;
+    uint8_t*  d_src_ = nullptr;   // Front: decoded frame (src size)
+    int*      d_xtab_ = nullptr;  // Front: per output column {sx0, sx1, a0, a1}
+    int*      d_ytab_ = nullptr;  // Front: per output row    {sy0, sy1, b0, b1}
+    uint8_t*  d_in_  = nullptr;   // working-size BGR (Front: the resized frame)
     uint16_t* d_tmp_ = nullptr;   // horizontal-pass result, exact (max 16*255)
     uint8_t*  d_out_ = nullptr;
     CUstream_st* stream_ = nullptr;
-    CUevent_st*  ev_[4]  = {nullptr, nullptr, nullptr, nullptr};
+    CUevent_st*  ev_[5]  = {nullptr, nullptr, nullptr, nullptr, nullptr};
     void release() noexcept;
 };
 

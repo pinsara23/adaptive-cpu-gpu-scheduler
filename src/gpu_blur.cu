@@ -10,6 +10,8 @@
 #include <memory>
 #include <stdexcept>
 #include <vector>
+#include <cmath>
+
 
 // ------------------------------------------------------------------ kernels
 
@@ -99,6 +101,67 @@ __global__ void blur5_v_gray(const uint16_t* __restrict__ tmp, uint8_t* __restri
         static_cast<uint8_t>((v[0] * 3735u + v[1] * 19235u + v[2] * 9798u + 16384u) >> 15);
 }
 
+// Front mode, first kernel: bilinear resize of 3-channel 8-bit, equal to
+// cv::resize(INTER_LINEAR) on this OpenCV 4.6 build (tools/resize_probe.cpp, candidate B:
+// 0 differences on 377 video frames and on random/odd sizes). Per output pixel: two exact
+// horizontal sums with 11-bit column weights, then OpenCV's SIMD-style vertical combination:
+// (sum >> 4) * row weight keeping the high 16 bits, add both, (m + 2) >> 2.
+// The plain (b0*H0 + b1*H1 + 2^21) >> 22 differs by 1 in ~10% of values.
+// Indices in the tables are already clamped, so no bounds logic is needed here.
+__global__ void resize_linear_8u3(const uint8_t* __restrict__ src, int src_w,
+                                  uint8_t* __restrict__ dst, int dst_w, int dst_h,
+                                  const int4* __restrict__ xtab, const int4* __restrict__ ytab) {
+    const int x = blockIdx.x * blockDim.x + threadIdx.x;
+    const int y = blockIdx.y * blockDim.y + threadIdx.y;
+    if (x >= dst_w || y >= dst_h) return;
+
+    const int4 cx = xtab[x];   // {sx0, sx1, a0, a1}
+    const int4 cy = ytab[y];   // {sy0, sy1, b0, b1}
+    const size_t sstride = static_cast<size_t>(src_w) * 3;
+    const uint8_t* r0 = src + cy.x * sstride;
+    const uint8_t* r1 = src + cy.y * sstride;
+    const int i0 = cx.x * 3, i1 = cx.y * 3;
+    uint8_t* out = dst + (static_cast<size_t>(y) * dst_w + x) * 3;
+
+    for (int c = 0; c < 3; ++c) {
+        const int h0 = r0[i0 + c] * cx.z + r0[i1 + c] * cx.w;   // <= 255 * 2048
+        const int h1 = r1[i0 + c] * cx.z + r1[i1 + c] * cx.w;
+        // h >> 4 <= 32640: OpenCV's pack to int16 never saturates here.
+        const int m = (((h0 >> 4) * cy.z) >> 16) + (((h1 >> 4) * cy.w) >> 16);
+        out[c] = static_cast<uint8_t>(min(max((m + 2) >> 2, 0), 255));
+    }
+}
+
+namespace {
+// Host: per destination index {src0, src1, w0, w1} for one axis, using the same float maths
+// as cv::resize(INTER_LINEAR) (verified by tools/resize_probe.cpp). Columns clamp the index
+// and set the weights to 2048/0 at the edges; rows keep the weights and clamp the row index.
+std::vector<int> make_linear_table(int src_n, int dst_n, bool columns) {
+    std::vector<int> t(4 * static_cast<size_t>(dst_n));
+    const double scale = 1.0 / (static_cast<double>(dst_n) / src_n);
+    for (int d = 0; d < dst_n; ++d) {
+        float f = static_cast<float>((d + 0.5) * scale - 0.5);
+        int s = static_cast<int>(std::floor(f));
+        f -= static_cast<float>(s);
+        int s0, s1;
+        if (columns) {
+            if (s < 0)          { s = 0;         f = 0.f; }
+            if (s >= src_n - 1) { s = src_n - 1; f = 0.f; }
+            s0 = s;
+            s1 = std::min(s + 1, src_n - 1);
+        } else {
+            s0 = std::clamp(s, 0, src_n - 1);
+            s1 = std::clamp(s + 1, 0, src_n - 1);
+        }
+        t[4 * d + 0] = s0;
+        t[4 * d + 1] = s1;
+        t[4 * d + 2] = static_cast<int>(std::lrintf((1.f - f) * 2048.f));   // = cvRound
+        t[4 * d + 3] = static_cast<int>(std::lrintf(f * 2048.f));
+    }
+    return t;
+}
+}  // namespace
+
 // ------------------------------------------------------------------ PinnedBuffer
 
 PinnedBuffer::PinnedBuffer(size_t bytes) : bytes_(bytes) {
@@ -111,18 +174,33 @@ PinnedBuffer::~PinnedBuffer() {
 
 // ------------------------------------------------------------------ GpuBlur5
 
-GpuBlur5::GpuBlur5(int width, int height, int channels, bool own_host_buffers, GpuMode mode)
+GpuBlur5::GpuBlur5(int width, int height, int channels, bool own_host_buffers, GpuMode mode,
+                   int src_width, int src_height)
     : width_(width), height_(height), channels_(channels), mode_(mode),
+      src_width_(mode == GpuMode::Front ? src_width : width),
+      src_height_(mode == GpuMode::Front ? src_height : height),
       bytes_(static_cast<size_t>(width) * height * channels),
-      out_bytes_(mode == GpuMode::BlurGray ? static_cast<size_t>(width) * height : bytes_) {
+      in_bytes_(static_cast<size_t>(src_width_) * src_height_ * channels),
+      out_bytes_(mode == GpuMode::Blur ? bytes_ : static_cast<size_t>(width) * height) {
     if (width < 3 || height < 3 || (channels != 1 && channels != 3))
         throw std::invalid_argument("GpuBlur5: need width,height >= 3 and channels 1 or 3");
-    if (mode == GpuMode::BlurGray && channels != 3)
-        throw std::invalid_argument("GpuBlur5: BlurGray needs 3-channel (BGR) input");
+    if (mode != GpuMode::Blur && channels != 3)
+        throw std::invalid_argument("GpuBlur5: BlurGray/Front need 3-channel (BGR) input");
+    if (mode == GpuMode::Front && (src_width < 1 || src_height < 1))
+        throw std::invalid_argument("GpuBlur5: Front mode needs the decoded frame size");
     try {
         if (own_host_buffers) {
-            CUDA_CHECK(cudaMallocHost(&h_in_,  bytes_));       // pinned
+            CUDA_CHECK(cudaMallocHost(&h_in_,  in_bytes_));    // pinned
             CUDA_CHECK(cudaMallocHost(&h_out_, out_bytes_));   // pinned
+        }
+        if (mode == GpuMode::Front) {
+            CUDA_CHECK(cudaMalloc(&d_src_, in_bytes_));
+            const std::vector<int> xt = make_linear_table(src_width_, width_, true);
+            const std::vector<int> yt = make_linear_table(src_height_, height_, false);
+            CUDA_CHECK(cudaMalloc(&d_xtab_, xt.size() * sizeof(int)));
+            CUDA_CHECK(cudaMalloc(&d_ytab_, yt.size() * sizeof(int)));
+            CUDA_CHECK(cudaMemcpy(d_xtab_, xt.data(), xt.size() * sizeof(int), cudaMemcpyHostToDevice));
+            CUDA_CHECK(cudaMemcpy(d_ytab_, yt.data(), yt.size() * sizeof(int), cudaMemcpyHostToDevice));
         }
         CUDA_CHECK(cudaMalloc(&d_in_,  bytes_));
         CUDA_CHECK(cudaMalloc(&d_tmp_, bytes_ * sizeof(uint16_t)));
@@ -147,6 +225,10 @@ void GpuBlur5::release() noexcept {
     if (h_in_)   CUDA_WARN(cudaFreeHost(h_in_));
     stream_ = nullptr; d_out_ = nullptr; d_tmp_ = nullptr; d_in_ = nullptr;
     h_out_ = nullptr; h_in_ = nullptr;
+    if (d_ytab_) CUDA_WARN(cudaFree(d_ytab_));
+    if (d_xtab_) CUDA_WARN(cudaFree(d_xtab_));
+    if (d_src_)  CUDA_WARN(cudaFree(d_src_));
+    d_ytab_ = nullptr; d_xtab_ = nullptr; d_src_ = nullptr;
 }
 
 void GpuBlur5::enqueue(const uint8_t* h_in, uint8_t* h_out) {
@@ -155,29 +237,46 @@ void GpuBlur5::enqueue(const uint8_t* h_in, uint8_t* h_out) {
     const dim3 grid((width_ + block.x - 1) / block.x, (height_ + block.y - 1) / block.y);
 
     CUDA_CHECK(cudaEventRecord(ev_[0], stream_));
-    CUDA_CHECK(cudaMemcpyAsync(d_in_, h_in, bytes_, cudaMemcpyHostToDevice, stream_));
-    CUDA_CHECK(cudaEventRecord(ev_[1], stream_));
-    blur5_h<<<grid, block, 0, stream_>>>(d_in_, d_tmp_, width_, height_, channels_);
-    CUDA_CHECK(cudaGetLastError());   // launch errors (bad configuration)
-    
-    if (mode_ == GpuMode::BlurGray) {
-        blur5_v_gray<<<grid, block, 0, stream_>>>(d_tmp_, d_out_, width_, height_);
+    if (mode_ == GpuMode::Front) {
+        CUDA_CHECK(cudaMemcpyAsync(d_src_, h_in, in_bytes_, cudaMemcpyHostToDevice, stream_));
+        CUDA_CHECK(cudaEventRecord(ev_[1], stream_));
+        resize_linear_8u3<<<grid, block, 0, stream_>>>(d_src_, src_width_, d_in_, width_, height_,
+                                                       reinterpret_cast<const int4*>(d_xtab_),
+                                                       reinterpret_cast<const int4*>(d_ytab_));
+        CUDA_CHECK(cudaGetLastError());
     } else {
+        CUDA_CHECK(cudaMemcpyAsync(d_in_, h_in, bytes_, cudaMemcpyHostToDevice, stream_));
+        CUDA_CHECK(cudaEventRecord(ev_[1], stream_));
+    }
+    CUDA_CHECK(cudaEventRecord(ev_[2], stream_));   // resize time = ev1 -> ev2 (0 without Front)
+    blur5_h<<<grid, block, 0, stream_>>>(d_in_, d_tmp_, width_, height_, channels_);
+    CUDA_CHECK(cudaGetLastError());
+    if (mode_ == GpuMode::Blur) {
         blur5_v<<<grid, block, 0, stream_>>>(d_tmp_, d_out_, width_, height_, channels_);
+    } else {
+        blur5_v_gray<<<grid, block, 0, stream_>>>(d_tmp_, d_out_, width_, height_);
     }
     CUDA_CHECK(cudaGetLastError());
-    CUDA_CHECK(cudaEventRecord(ev_[2], stream_));
-    CUDA_CHECK(cudaMemcpyAsync(h_out, d_out_, out_bytes_, cudaMemcpyDeviceToHost, stream_));
     CUDA_CHECK(cudaEventRecord(ev_[3], stream_));
+    CUDA_CHECK(cudaMemcpyAsync(h_out, d_out_, out_bytes_, cudaMemcpyDeviceToHost, stream_));
+    CUDA_CHECK(cudaEventRecord(ev_[4], stream_));
 }
 
 GpuBlurTimings GpuBlur5::wait() {
     CUDA_CHECK(cudaStreamSynchronize(stream_));   // execution errors surface here
     GpuBlurTimings t{};
     CUDA_CHECK(cudaEventElapsedTime(&t.h2d_ms,    ev_[0], ev_[1]));
-    CUDA_CHECK(cudaEventElapsedTime(&t.kernel_ms, ev_[1], ev_[2]));
-    CUDA_CHECK(cudaEventElapsedTime(&t.d2h_ms,    ev_[2], ev_[3]));
+    CUDA_CHECK(cudaEventElapsedTime(&t.resize_ms, ev_[1], ev_[2]));
+    CUDA_CHECK(cudaEventElapsedTime(&t.kernel_ms, ev_[2], ev_[3]));
+    CUDA_CHECK(cudaEventElapsedTime(&t.d2h_ms,    ev_[3], ev_[4]));
     return t;
+}
+
+void GpuBlur5::download_resized(uint8_t* host) {
+    if (mode_ != GpuMode::Front) throw std::logic_error("download_resized: Front mode only");
+    if (!host) throw std::invalid_argument("download_resized: null host buffer");
+    CUDA_CHECK(cudaMemcpyAsync(host, d_in_, bytes_, cudaMemcpyDeviceToHost, stream_));
+    CUDA_CHECK(cudaStreamSynchronize(stream_));
 }
 
 GpuBlurTimings GpuBlur5::run_sync(const uint8_t* h_in, uint8_t* h_out) {

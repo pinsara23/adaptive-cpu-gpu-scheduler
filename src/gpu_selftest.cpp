@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <exception>
 #include <vector>
+#include <cstring>
 
 namespace {
 
@@ -177,6 +178,42 @@ int run_check(const std::string& input_path, int tolerance, GpuMode mode, const 
     }
 }
 
+// Front mode: synthetic random images, several decoded/working size pairs (incl. odd sizes
+// and a downscale). Each case checks the resize stage and the final gray separately.
+bool front_synthetic(int tolerance) {
+    struct Case { cv::Size src, dst; };
+    const Case cases[] = {{{768, 432}, {1280, 720}}, {{37, 23}, {61, 41}},
+                          {{100, 60}, {161, 97}},    {{1280, 720}, {768, 432}}};
+    cv::RNG rng(12345);
+    bool ok = true;
+    for (const Case& cs : cases) {
+        GpuBlur5 g(cs.dst.width, cs.dst.height, 3, true, GpuMode::Front, cs.src.width, cs.src.height);
+        cv::Mat in(cs.src, CV_8UC3, g.host_in());   // header over pinned memory
+        rng.fill(in, cv::RNG::UNIFORM, 0, 256);
+        g.run_sync();
+        cv::Mat gpu_resized(cs.dst, CV_8UC3);
+        g.download_resized(gpu_resized.data);
+        cv::Mat gpu_gray(cs.dst, CV_8UC1, g.host_out());
+        const cv::Mat cpu_resized = filters::resize_frame(in, cs.dst.width, cs.dst.height);
+        const cv::Mat cpu_gray = filters::apply_gray(filters::apply_blur(cpu_resized));
+        DiffStats dr, dg;
+        dr.add(cpu_resized, gpu_resized);
+        dg.add(cpu_gray, gpu_gray);
+        const bool pass = dr.max_abs <= tolerance && dg.max_abs <= tolerance;
+        std::printf("  synthetic %4dx%-4d -> %4dx%-4d  resize max=%d diff=%lld/%lld  "
+                    "front max=%d diff=%lld/%lld  %s\n",
+                    cs.src.width, cs.src.height, cs.dst.width, cs.dst.height,
+                    dr.max_abs, dr.differing, dr.elements, dg.max_abs, dg.differing, dg.elements,
+                    pass ? "ok" : "FAIL");
+        if (!pass) {
+            if (dr.max_abs > tolerance) print_first_diffs(cpu_resized, gpu_resized, 5);
+            else                        print_first_diffs(cpu_gray, gpu_gray, 5);
+            ok = false;
+        }
+    }
+    return ok;
+}
+
 }  // namespace
 
 int run_gpu_blur_check(const std::string& input_path, int tolerance) {
@@ -185,4 +222,90 @@ int run_gpu_blur_check(const std::string& input_path, int tolerance) {
 
 int run_gpu_gray_check(const std::string& input_path, int tolerance) {
     return run_check(input_path, tolerance, GpuMode::BlurGray, "GRAY_CHECK");
+}
+
+int run_gpu_front_check(const std::string& input_path, int tolerance) {
+    try {
+        std::printf("GPU front check: resize -> blur -> gray on the GPU "
+                    "(pass rule: max abs diff <= %d for resize and final)\n", tolerance);
+        std::printf("[1] Synthetic random images (BGR in)\n");
+        const bool synth_ok = front_synthetic(tolerance);
+
+        const int W = config::TARGET_WIDTH, H = config::TARGET_HEIGHT;
+        cv::VideoCapture cap(input_path);
+        cv::Mat frame;
+        if (!cap.isOpened() || !cap.read(frame) || frame.empty()) {
+            std::fprintf(stderr, "Error: cannot read %s\n", input_path.c_str());
+            return 2;
+        }
+        const cv::Size src = frame.size();
+        std::printf("[2] Video frames: %s, %dx%d decoded -> %dx%d on the GPU\n", input_path.c_str(),
+                    src.width, src.height, W, H);
+
+        GpuBlur5 g(W, H, 3, true, GpuMode::Front, src.width, src.height);
+        cv::Mat gpu_gray(H, W, CV_8UC1, g.host_out());
+        cv::Mat gpu_resized(H, W, CV_8UC3);
+
+        DiffStats tr, tg;
+        std::vector<double> cpu_ms, h2d_ms, rs_ms, kern_ms, d2h_ms, wall_ms;
+        int frames = 0, failing_frames = 0;
+        do {
+            CV_Assert(frame.type() == CV_8UC3 && frame.size() == src && frame.isContinuous());
+            std::memcpy(g.host_in(), frame.data, g.in_bytes());   // decoded frame -> pinned input
+
+            const auto c0 = std::chrono::steady_clock::now();
+            const cv::Mat cpu_resized = filters::resize_frame(frame, W, H);
+            const cv::Mat cpu_gray = filters::apply_gray(filters::apply_blur(cpu_resized));
+            const auto c1 = std::chrono::steady_clock::now();
+            const GpuBlurTimings t = g.run_sync();
+            g.download_resized(gpu_resized.data);   // check only; not part of the timings
+
+            DiffStats dr, dg;
+            dr.add(cpu_resized, gpu_resized);
+            dg.add(cpu_gray, gpu_gray);
+            if (dr.max_abs > tolerance || dg.max_abs > tolerance) {
+                if (failing_frames == 0) {
+                    std::printf("  first failing frame: %d (resize max=%d, front max=%d)\n",
+                                frames, dr.max_abs, dg.max_abs);
+                    if (dr.max_abs > tolerance) print_first_diffs(cpu_resized, gpu_resized, 5);
+                    else                        print_first_diffs(cpu_gray, gpu_gray, 5);
+                }
+                ++failing_frames;
+            }
+            tr.merge(dr);
+            tg.merge(dg);
+            cpu_ms.push_back(std::chrono::duration<double, std::milli>(c1 - c0).count());
+            h2d_ms.push_back(t.h2d_ms);   rs_ms.push_back(t.resize_ms);
+            kern_ms.push_back(t.kernel_ms); d2h_ms.push_back(t.d2h_ms);
+            wall_ms.push_back(t.wall_ms);
+            ++frames;
+        } while (cap.read(frame) && !frame.empty());
+
+        auto stats = [](const char* name, const DiffStats& d) {
+            std::printf("  %-7s max abs diff %d, differing %lld / %lld (%.6f%%), mean abs %.6f\n",
+                        name, d.max_abs, d.differing, d.elements,
+                        d.elements ? 100.0 * d.differing / d.elements : 0.0,
+                        d.elements ? d.sum_abs / d.elements : 0.0);
+        };
+        const bool video_ok = frames > 0 && failing_frames == 0;
+        std::printf("  frames compared:      %d (container says %d)\n", frames,
+                    static_cast<int>(cap.get(cv::CAP_PROP_FRAME_COUNT)));
+        stats("resize:", tr);
+        stats("front:", tg);
+        std::printf("  failing frames:       %d\n", failing_frames);
+        std::printf("[3] Per-frame medians (GPU parts = CUDA events; GPU wall = host clock)\n");
+        std::printf("  CPU resize+blur+gray: %.3f ms (1 thread)\n", median(cpu_ms));
+        std::printf("  GPU H2D:              %.3f ms\n", median(h2d_ms));
+        std::printf("  GPU resize kernel:    %.3f ms\n", median(rs_ms));
+        std::printf("  GPU blur+gray kernels:%.3f ms\n", median(kern_ms));
+        std::printf("  GPU D2H:              %.3f ms\n", median(d2h_ms));
+        std::printf("  GPU wall total:       %.3f ms\n", median(wall_ms));
+
+        const bool ok = synth_ok && video_ok;
+        std::printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 1;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "FRONT_CHECK error: %s\n", e.what());
+        return 2;
+    }
 }

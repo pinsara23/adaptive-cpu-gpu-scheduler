@@ -144,9 +144,13 @@ int main(int argc, char** argv) {
         int tolerance = (argc > 2) ? stoi(argv[2]) : 0;
         return run_gpu_gray_check(input_path, tolerance);
     }
+    else if (algo == "FRONT_CHECK") {
+        int tolerance = (argc > 2) ? stoi(argv[2]) : 0;
+        return run_gpu_front_check(input_path, tolerance);
+    }
 #else
     else if (algo == "A6" || algo == "A7" || algo == "A8" ||
-             algo == "PCIE_BENCH" || algo == "BLUR_CHECK" || algo == "GRAY_CHECK" || algo == "GPU_STREAM_BENCH") {
+             algo == "PCIE_BENCH" || algo == "BLUR_CHECK" || algo == "GRAY_CHECK" || algo == "GPU_STREAM_BENCH" || algo == "FRONT_CHECK") {
         cerr << "Error: " << algo << " needs CUDA, but this build has no CUDA support.\n";
         return -1;
     }
@@ -158,7 +162,7 @@ int main(int argc, char** argv) {
     }
     else {
         cerr << "Error: Unknown algorithm identifier '" << algo << "'\n";
-        cerr << "Usage: ./video_pipeline [A0..A8 [--gpu=blur|blurgray]|CUDA_INFO|TOPO|PCIE_BENCH|BLUR_CHECK [tol]|GRAY_CHECK [tol]] [--no-encode]\n";
+        cerr << "Usage: ./video_pipeline [A0..A8 [--gpu=blur|blurgray]|CUDA_INFO|TOPO|PCIE_BENCH|BLUR_CHECK [tol]|GRAY_CHECK [tol]|FRONT_CHECK [tol]] [--no-encode]\n";
         return -1;
     }
 

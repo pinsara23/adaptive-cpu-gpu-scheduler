@@ -55,7 +55,7 @@ cv::Mat process_frame_cpu(const cv::Mat& input,
 cv::Mat process_tail_after_gpu(const cv::Mat& gpu_out, GpuMode mode,
                                int frame_id, TraceManager& tracer,
                                const std::string& resource) {
-    return mode == GpuMode::BlurGray
+    return gpu_out_channels(mode) == 1
         ? process_tail_gray_cpu(gpu_out, frame_id, tracer, resource)
         : process_tail_cpu(gpu_out, frame_id, tracer, resource);
 }

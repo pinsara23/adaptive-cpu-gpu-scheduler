@@ -8,3 +8,8 @@ int run_gpu_blur_check(const std::string& input_path, int tolerance);
 // GPU step 2a: fused GPU blur+gray (GpuMode::BlurGray) vs filters::apply_blur followed by
 // filters::apply_gray, synthetic + every resized video frame. Same return codes.
 int run_gpu_gray_check(const std::string& input_path, int tolerance);
+
+// GPU step 2b: Front mode (resize -> blur -> gray on the GPU). Checks the GPU's resized
+// frame vs filters::resize_frame AND the final gray vs resize_frame + apply_blur + apply_gray,
+// on synthetic sizes and every video frame. Same return codes.
+int run_gpu_front_check(const std::string& input_path, int tolerance);

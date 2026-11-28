@@ -129,8 +129,9 @@ void run_a8_stage_pipeline(const std::string& input_path, const std::string& out
     const bool pin = env_int("HPC_A8_PIN", 0) != 0;
 
     std::cout << "Executing A8: CPU-GPU Stage Pipeline (" << num_tail << " tail workers, "
-              << num_resize << " resize workers, " << S << " GPU streams, " << K
-              << " pinned pairs, GPU mode: " << gpu_mode_name(mode) << ")...\n";
+              << num_resize << (mode == GpuMode::Front ? " stage-in" : " resize") << " workers, "
+              << S << " GPU streams, " << K << " pinned pairs, GPU mode: " << gpu_mode_name(mode) << ")...\n";
+    
     TraceManager tracer("../traces/a8_trace.csv");
 
     cv::VideoCapture cap(input_path);
@@ -139,6 +140,10 @@ void run_a8_stage_pipeline(const std::string& input_path, const std::string& out
     const int total_frames = static_cast<int>(cap.get(cv::CAP_PROP_FRAME_COUNT));
     const int W = config::TARGET_WIDTH;
     const int H = config::TARGET_HEIGHT;
+    const int SW = static_cast<int>(cap.get(cv::CAP_PROP_FRAME_WIDTH));    // decoded frame size
+    const int SH = static_cast<int>(cap.get(cv::CAP_PROP_FRAME_HEIGHT));
+    const char* r_role = (mode == GpuMode::Front) ? "stagein" : "resize";   // what the R stage does
+
     cv::VideoWriter writer(output_path, cv::VideoWriter::fourcc('m', 'p', '4', 'v'),
                            cap.get(cv::CAP_PROP_FPS), cv::Size(W, H), false);
     if (!writer.isOpened()) {
@@ -169,9 +174,10 @@ void run_a8_stage_pipeline(const std::string& input_path, const std::string& out
     // GPU setup (excluded from Total Time, reported separately): S slots (stream + device
     // buffers), K pinned pairs (allocated and touched), one warm-up frame per slot.
     const auto setup_t0 = Clock::now();
-        GpuSlotPool slots(S, W, H, 3, mode);
-    const size_t in_bytes = static_cast<size_t>(W) * H * 3;
-    PinnedPairPool pairs(K, in_bytes, slots.out_bytes());
+    
+    GpuSlotPool slots(S, W, H, 3, mode, SW, SH);
+    PinnedPairPool pairs(K, slots.in_bytes(), slots.out_bytes());
+    
     for (int s = 0; s < S; ++s) slots.slot(s).run_sync(pairs.in(0), pairs.out(0));
     const double setup_s = std::chrono::duration<double>(Clock::now() - setup_t0).count();
 
@@ -190,7 +196,7 @@ void run_a8_stage_pipeline(const std::string& input_path, const std::string& out
     std::vector<GpuRecord> gpu_records;   // written only by the GPU thread
     gpu_records.reserve(total_frames > 0 ? static_cast<size_t>(total_frames) : 1024);
 
-    // ---- Resize workers: [pool wait] -> pop Q1 -> resize into pinned `in` -> Q2 ----
+    // ---- R workers: [pool wait] -> pop Q1 -> resize (or stage-in copy in Front mode) into pinned in -> Q2 ----
     auto resize_func = [&](int id) {
         try {
             if (pin && !pin_current_thread(cpu_of(2 + id)))
@@ -205,11 +211,8 @@ void run_a8_stage_pipeline(const std::string& input_path, const std::string& out
                 if (!q1.pop(task)) { pairs.release(p); break; }
                 const auto t2 = Clock::now();
 
-                tracer.recordEvent(task.frame_id, "resize", "start", name);
-                cv::Mat staged(H, W, CV_8UC3, pairs.in(p));
-                filters::resize_into(task.input_frame, staged, W, H);
-                tracer.recordEvent(task.frame_id, "resize", "end", name);
-                CV_Assert(staged.data == pairs.in(p));  // resize must not reallocate
+                stage_gpu_input(task.input_frame, mode, pairs.in(p), slots.in_bytes(), W, H,
+                                task.frame_id, tracer, name);
                 task.input_frame.release();
                 const auto t3 = Clock::now();
 
@@ -358,13 +361,14 @@ void run_a8_stage_pipeline(const std::string& input_path, const std::string& out
     tracer.flush();
 
     // Per-frame GPU timings (written after timing stops).
-    std::vector<double> h2d, kern, d2h, lat;
+    std::vector<double> h2d, rsz, kern, d2h, lat;
     std::ofstream csv("../traces/a8_gpu_timings.csv");
-    csv << "frame_id,slot,pair,h2d_ms,kernel_ms,d2h_ms,submit_to_done_ms\n";
+    csv << "frame_id,slot,pair,h2d_ms,resize_ms,kernel_ms,d2h_ms,submit_to_done_ms\n";
     for (const auto& r : gpu_records) {
         csv << r.frame_id << ',' << r.slot << ',' << r.pair << ',' << r.t.h2d_ms << ','
-            << r.t.kernel_ms << ',' << r.t.d2h_ms << ',' << r.submit_to_done_ms << '\n';
-        h2d.push_back(r.t.h2d_ms); kern.push_back(r.t.kernel_ms);
+            << r.t.resize_ms << ',' << r.t.kernel_ms << ',' << r.t.d2h_ms << ','
+            << r.submit_to_done_ms << '\n';
+        h2d.push_back(r.t.h2d_ms); rsz.push_back(r.t.resize_ms); kern.push_back(r.t.kernel_ms);
         d2h.push_back(r.t.d2h_ms); lat.push_back(r.submit_to_done_ms);
     }
 
@@ -373,9 +377,9 @@ void run_a8_stage_pipeline(const std::string& input_path, const std::string& out
     std::cout << "Frames Emitted: " << reorder.frames_emitted() << "\n";
     std::cout << "Total Time:   " << elapsed.count() << " seconds\n";
     std::cout << "GPU Setup Time: " << setup_s << " seconds (excluded from Total Time)\n";
-    std::printf("GPU %s per frame (median, CUDA events): H2D %.3f ms, kernels %.3f ms, "
+    std::printf("GPU %s per frame (median, CUDA events): H2D %.3f ms, resize %.3f ms, kernels %.3f ms, "
                 "D2H %.3f ms; submit-to-done (host) %.3f ms\n", gpu_mode_name(mode),
-                median_of(h2d), median_of(kern), median_of(d2h), median_of(lat));
+                median_of(h2d), median_of(rsz), median_of(kern), median_of(d2h), median_of(lat));
 
     // Stage summary: per-frame means; util = busy / (threads x Total Time).
     const double total_ms = elapsed.count() * 1000.0;
@@ -388,7 +392,7 @@ void run_a8_stage_pipeline(const std::string& input_path, const std::string& out
     };
     std::printf("A8 stage summary (ms/frame; util = busy / (threads x Total Time)):\n");
     line("decode", 1, main_st, "-", "Q1 push wait");
-    line("resize", num_resize, sum_stats(resize_st), "Q1 pop wait", "pool wait");
     line("gpu", 1, gpu_st, "Q2 pop wait", "GPU done wait");
     line("tail", num_tail, sum_stats(tail_st), "Q3 pop wait", "reorder(+encode)");
+    line(r_role, num_resize, sum_stats(resize_st), "Q1 pop wait", "pool wait");
 }

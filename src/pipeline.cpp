@@ -666,6 +666,9 @@ void run_a6_gpu_pipeline(const std::string& input_path, const std::string& outpu
     const int W = config::TARGET_WIDTH;
     const int H = config::TARGET_HEIGHT;
 
+    const int SW = static_cast<int>(cap.get(cv::CAP_PROP_FRAME_WIDTH));    // decoded frame size
+    const int SH = static_cast<int>(cap.get(cv::CAP_PROP_FRAME_HEIGHT));   // (used by Front mode)
+
     cv::VideoWriter writer(output_path, cv::VideoWriter::fourcc('m', 'p', '4', 'v'),
                            fps, cv::Size(W, H), false);
     if (!writer.isOpened()) {
@@ -677,11 +680,12 @@ void run_a6_gpu_pipeline(const std::string& input_path, const std::string& outpu
     // device buffers also creates the CUDA context.
     const GpuMode mode = config::gpu_mode;
     const auto setup_t0 = std::chrono::steady_clock::now();
-    GpuBlur5 gpu(W, H, 3, true, mode);
-    cv::Mat staged(H, W, CV_8UC3, gpu.host_in());                                // resize writes here (pinned)
+    
+    GpuBlur5 gpu(W, H, 3, true, mode, SW, SH);
     cv::Mat gpu_result(H, W, CV_8UC(gpu_out_channels(mode)), gpu.host_out());   // BGR or gray (pinned)
-    staged.setTo(cv::Scalar::all(0));
+    std::memset(gpu.host_in(), 0, gpu.in_bytes());
     gpu.run_sync();   // warm-up: one-time costs (e.g. kernel loading) stay out of the timing
+    
     const double setup_s = std::chrono::duration<double>(
         std::chrono::steady_clock::now() - setup_t0).count();
 
@@ -699,10 +703,8 @@ void run_a6_gpu_pipeline(const std::string& input_path, const std::string& outpu
         if (!cap.read(raw_frame) || raw_frame.empty()) break;
         tracer.recordEvent(current_frame_id, "decode", "end", "CPU_MAIN");
 
-        tracer.recordEvent(current_frame_id, "resize", "start", "CPU_MAIN");
-        filters::resize_into(raw_frame, staged, W, H);
-        tracer.recordEvent(current_frame_id, "resize", "end", "CPU_MAIN");
-        CV_Assert(staged.data == gpu.host_in());   // must not have reallocated
+        stage_gpu_input(raw_frame, mode, gpu.host_in(), gpu.in_bytes(), W, H,
+                        current_frame_id, tracer, "CPU_MAIN");
 
         tracer.recordEvent(current_frame_id, "blur", "start", "GPU_0");
         const GpuBlurTimings t = gpu.run_sync();
@@ -733,16 +735,14 @@ void run_a6_gpu_pipeline(const std::string& input_path, const std::string& outpu
     tracer.flush();
 
     // Per-frame GPU timings from CUDA events (written after timing stops).
-    std::vector<double> h2d, kern, d2h, wall;
+    std::vector<double> h2d, rsz, kern, d2h, wall;
     std::ofstream csv("../traces/a6_gpu_timings.csv");
-    csv << "frame_id,h2d_ms,kernel_ms,d2h_ms,wall_ms\n";
+    csv << "frame_id,h2d_ms,resize_ms,kernel_ms,d2h_ms,wall_ms\n";
     for (const auto& g : gpu_times) {
-        csv << g.frame_id << ',' << g.t.h2d_ms << ',' << g.t.kernel_ms << ','
+        csv << g.frame_id << ',' << g.t.h2d_ms << ',' << g.t.resize_ms << ',' << g.t.kernel_ms << ','
             << g.t.d2h_ms << ',' << g.t.wall_ms << '\n';
-        h2d.push_back(g.t.h2d_ms);
-        kern.push_back(g.t.kernel_ms);
-        d2h.push_back(g.t.d2h_ms);
-        wall.push_back(g.t.wall_ms);
+        h2d.push_back(g.t.h2d_ms); rsz.push_back(g.t.resize_ms); kern.push_back(g.t.kernel_ms);
+        d2h.push_back(g.t.d2h_ms); wall.push_back(g.t.wall_ms);
     }
 
     if (total_frames > 0 && current_frame_id != total_frames) {
@@ -756,9 +756,9 @@ void run_a6_gpu_pipeline(const std::string& input_path, const std::string& outpu
     std::cout << "Loop Time:    " << loop_elapsed.count() << " seconds\n";
     std::cout << "Total Time:   " << elapsed.count() << " seconds\n";
     std::cout << "GPU Setup Time: " << setup_s << " seconds (excluded from Total Time)\n";
-    std::printf("GPU %s per frame (median, CUDA events): H2D %.3f ms, kernels %.3f ms, "
+    std::printf("GPU %s per frame (median, CUDA events): H2D %.3f ms, resize %.3f ms, kernels %.3f ms, "
                 "D2H %.3f ms, wall %.3f ms\n", gpu_mode_name(mode),
-                median_of(h2d), median_of(kern), median_of(d2h), median_of(wall));
+                median_of(h2d), median_of(rsz), median_of(kern), median_of(d2h), median_of(wall));
 }
 
 // A7: Fixed multi-stream GPU.
@@ -777,6 +777,9 @@ void run_a7_multistream_pipeline(const std::string& input_path, const std::strin
     const int total_frames = static_cast<int>(cap.get(cv::CAP_PROP_FRAME_COUNT));
     const int W = config::TARGET_WIDTH;
     const int H = config::TARGET_HEIGHT;
+    const int SW = static_cast<int>(cap.get(cv::CAP_PROP_FRAME_WIDTH));    // decoded frame size
+    const int SH = static_cast<int>(cap.get(cv::CAP_PROP_FRAME_HEIGHT));   // (used by Front mode)
+
     cv::VideoWriter writer(output_path, cv::VideoWriter::fourcc('m', 'p', '4', 'v'),
                            cap.get(cv::CAP_PROP_FPS), cv::Size(W, H), false);
     if (!writer.isOpened()) {
@@ -791,9 +794,11 @@ void run_a7_multistream_pipeline(const std::string& input_path, const std::strin
     // buffers), one pinned input/output pair per worker, one warm-up frame per slot.
     const GpuMode mode = config::gpu_mode;
     const auto setup_t0 = std::chrono::steady_clock::now();
-    GpuSlotPool pool(num_slots, W, H, 3, mode);
-    const size_t in_bytes = static_cast<size_t>(W) * H * 3;
+    
+    GpuSlotPool pool(num_slots, W, H, 3, mode, SW, SH);
+    const size_t in_bytes = pool.in_bytes();
     const size_t out_bytes = pool.out_bytes();
+
     std::vector<std::unique_ptr<PinnedBuffer>> pin_in, pin_out;
     for (int w = 0; w < num_workers; ++w) {
         pin_in.push_back(std::make_unique<PinnedBuffer>(in_bytes));
@@ -814,27 +819,26 @@ void run_a7_multistream_pipeline(const std::string& input_path, const std::strin
     auto worker_func = [&](int worker_id) {
         try {
             const std::string name = "CPU_W" + std::to_string(worker_id);
-            cv::Mat staged(H, W, CV_8UC3, pin_in[worker_id]->data());    // this worker's pinned input
             cv::Mat gpu_result(H, W, CV_8UC(gpu_out_channels(mode)), pin_out[worker_id]->data());
             auto& my_records = records[worker_id];
             FrameTask task;
 
             while (shared_queue->pop(task)) {
-                tracer.recordEvent(task.frame_id, "resize", "start", name);
-                filters::resize_into(task.input_frame, staged, W, H);
-                tracer.recordEvent(task.frame_id, "resize", "end", name);
-                CV_Assert(staged.data == pin_in[worker_id]->data());
+
+                stage_gpu_input(task.input_frame, mode, pin_in[worker_id]->data(), in_bytes, W, H,
+                                task.frame_id, tracer, name);
                 task.input_frame.release();
 
                 tracer.recordEvent(task.frame_id, "gpu_wait", "start", name);
                 const auto w0 = std::chrono::steady_clock::now();
                 const int s = pool.acquire();
                 const double wait_ms = std::chrono::duration<double, std::milli>(
-                    std::chrono::steady_clock::now() - w0).count();
+                
+                std::chrono::steady_clock::now() - w0).count();
                 tracer.recordEvent(task.frame_id, "gpu_wait", "end", name);
 
                 tracer.recordEvent(task.frame_id, "blur", "start", slot_names[s]);
-                const GpuBlurTimings t = pool.slot(s).run_sync(staged.data, gpu_result.data);
+                const GpuBlurTimings t = pool.slot(s).run_sync(pin_in[worker_id]->data(), gpu_result.data);                
                 pool.release(s);
                 tracer.recordEvent(task.frame_id, "blur", "end", slot_names[s]);
                 my_records.push_back({task.frame_id, worker_id, s, wait_ms, t});
@@ -894,18 +898,20 @@ void run_a7_multistream_pipeline(const std::string& input_path, const std::strin
     tracer.flush();
 
     // Per-frame GPU timings and slot waits (written after timing stops).
-    std::vector<double> h2d, kern, d2h, wall, waits;
+    std::vector<double> h2d, rsz, kern, d2h, wall, waits;
     std::ofstream csv("../traces/a7_gpu_timings.csv");
-    csv << "frame_id,worker,slot,wait_ms,h2d_ms,kernel_ms,d2h_ms,wall_ms\n";
+    csv << "frame_id,worker,slot,wait_ms,h2d_ms,resize_ms,kernel_ms,d2h_ms,wall_ms\n";
     for (const auto& per_worker : records) {
         for (const auto& r : per_worker) {
             csv << r.frame_id << ',' << r.worker << ',' << r.slot << ',' << r.wait_ms << ','
-                << r.t.h2d_ms << ',' << r.t.kernel_ms << ',' << r.t.d2h_ms << ',' << r.t.wall_ms << '\n';
-            h2d.push_back(r.t.h2d_ms); kern.push_back(r.t.kernel_ms);
+                << r.t.h2d_ms << ',' << r.t.resize_ms << ',' << r.t.kernel_ms << ','
+                << r.t.d2h_ms << ',' << r.t.wall_ms << '\n';
+            h2d.push_back(r.t.h2d_ms); rsz.push_back(r.t.resize_ms); kern.push_back(r.t.kernel_ms);
             d2h.push_back(r.t.d2h_ms); wall.push_back(r.t.wall_ms);
             waits.push_back(r.wait_ms);
         }
     }
+
     double wait_mean = 0.0;
     for (double w : waits) wait_mean += w;
     if (!waits.empty()) wait_mean /= waits.size();
@@ -915,9 +921,9 @@ void run_a7_multistream_pipeline(const std::string& input_path, const std::strin
     std::cout << "Frames Emitted: " << reorder.frames_emitted() << "\n";
     std::cout << "Total Time:   " << elapsed.count() << " seconds\n";
     std::cout << "GPU Setup Time: " << setup_s << " seconds (excluded from Total Time)\n";
-    std::printf("GPU %s per frame (median, CUDA events): H2D %.3f ms, kernels %.3f ms, "
+    std::printf("GPU %s per frame (median, CUDA events): H2D %.3f ms, resize %.3f ms, kernels %.3f ms, "
                 "D2H %.3f ms, wall %.3f ms\n", gpu_mode_name(mode),
-                median_of(h2d), median_of(kern), median_of(d2h), median_of(wall));
+                median_of(h2d), median_of(rsz), median_of(kern), median_of(d2h), median_of(wall));
     std::printf("GPU slot wait per frame: mean %.3f ms, median %.3f ms (max frames on GPU: %d)\n",
                 wait_mean, median_of(waits), std::min(num_workers, num_slots));
 }

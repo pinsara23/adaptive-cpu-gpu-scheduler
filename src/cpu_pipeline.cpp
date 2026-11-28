@@ -1,6 +1,26 @@
 #include "cpu_pipeline.hpp"
 #include "filters.hpp"
 
+#include <cstring>
+
+void stage_gpu_input(const cv::Mat& decoded, GpuMode mode, uint8_t* pinned_in, size_t in_bytes,
+                     int width, int height, int frame_id, TraceManager& tracer,
+                     const std::string& resource) {
+    if (mode == GpuMode::Front) {
+        tracer.recordEvent(frame_id, "stage_in", "start", resource);
+        CV_Assert(decoded.type() == CV_8UC3 && decoded.isContinuous());
+        CV_Assert(decoded.total() * decoded.elemSize() == in_bytes);   // decoded size fixed at setup
+        std::memcpy(pinned_in, decoded.data, in_bytes);
+        tracer.recordEvent(frame_id, "stage_in", "end", resource);
+    } else {
+        tracer.recordEvent(frame_id, "resize", "start", resource);
+        cv::Mat staged(height, width, CV_8UC3, pinned_in);
+        filters::resize_into(decoded, staged, width, height);
+        CV_Assert(staged.data == pinned_in);   // resize must not reallocate
+        tracer.recordEvent(frame_id, "resize", "end", resource);
+    }
+}
+
 cv::Mat process_tail_gray_cpu(const cv::Mat& gray,
                               int frame_id,
                               TraceManager& tracer,

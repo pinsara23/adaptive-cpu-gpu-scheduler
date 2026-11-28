@@ -1,6 +1,9 @@
 #pragma once
 #include <string>
 #include <opencv2/core.hpp>
+#include <cstddef>
+#include <cstdint>
+
 #include "trace_manager.hpp"
 #include "gpu_mode.hpp"
 
@@ -35,3 +38,10 @@ cv::Mat process_tail_gray_cpu(const cv::Mat& gray,
 cv::Mat process_tail_after_gpu(const cv::Mat& gpu_out, GpuMode mode,
                                int frame_id, TraceManager& tracer,
                                const std::string& resource);
+
+// Prepares a decoded frame as GPU input in pinned memory. Front mode copies the decoded BGR
+// frame unchanged (the GPU resizes; traced as "stage_in"); the other modes resize it to
+// width x height on the CPU (traced as "resize"). in_bytes = the GPU object's in_bytes().
+void stage_gpu_input(const cv::Mat& decoded, GpuMode mode, uint8_t* pinned_in, size_t in_bytes,
+                     int width, int height, int frame_id, TraceManager& tracer,
+                     const std::string& resource);

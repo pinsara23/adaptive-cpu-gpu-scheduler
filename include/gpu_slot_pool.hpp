@@ -14,15 +14,17 @@
 class GpuSlotPool {
 public:
     GpuSlotPool(int num_slots, int width, int height, int channels,
-                GpuMode mode = GpuMode::Blur) {
+                GpuMode mode = GpuMode::Blur, int src_width = 0, int src_height = 0) {
         if (num_slots < 1) throw std::invalid_argument("GpuSlotPool: need >= 1 slot");
         for (int i = 0; i < num_slots; ++i) {
-            slots_.push_back(std::make_unique<GpuBlur5>(width, height, channels, false, mode));
+            slots_.push_back(std::make_unique<GpuBlur5>(width, height, channels, false, mode,
+                                                        src_width, src_height));
             free_.push_back(i);
         }
     }
 
-    // Host output bytes every slot writes (all slots share one mode).
+    // Host input / output bytes every slot uses (all slots share one mode).
+    size_t in_bytes()  const { return slots_.front()->in_bytes(); }
     size_t out_bytes() const { return slots_.front()->out_bytes(); }
 
     int size() const { return static_cast<int>(slots_.size()); }

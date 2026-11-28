@@ -15,7 +15,9 @@ if ./video_pipeline CUDA_INFO | grep -q "Built without CUDA"; then
 else
   specs+=("A6" "A7 1 1" "A7 4 2" "A7 8 8" "A8 1 1" "A8 6 1" "A8 8 2"
           "A6 --gpu=blurgray" "A7 1 1 --gpu=blurgray" "A7 4 2 --gpu=blurgray" "A7 8 8 --gpu=blurgray"
-          "A8 1 1 --gpu=blurgray" "A8 6 1 --gpu=blurgray" "A8 8 2 --gpu=blurgray")
+          "A8 1 1 --gpu=blurgray" "A8 6 1 --gpu=blurgray" "A8 8 2 --gpu=blurgray"
+          "A6 --gpu=front" "A7 1 1 --gpu=front" "A7 4 2 --gpu=front" "A7 8 8 --gpu=front"
+          "A8 1 1 --gpu=front" "A8 6 1 --gpu=front" "A8 8 2 --gpu=front")
 fi
 
 fail=0
@@ -42,5 +44,7 @@ if [ "$has_cuda" = 1 ]; then
   check "A8 8 2 (HPC_A8_SLACK=0)" /tmp/run_A8_stress.log A8
   HPC_A8_SLACK=0 ./video_pipeline A8 8 2 --gpu=blurgray > /tmp/run_A8_stress.log 2>&1
   check "A8 8 2 --gpu=blurgray (HPC_A8_SLACK=0)" /tmp/run_A8_stress.log A8
+  HPC_A8_SLACK=0 ./video_pipeline A8 8 2 --gpu=front > /tmp/run_A8_stress.log 2>&1
+  check "A8 8 2 --gpu=front (HPC_A8_SLACK=0)" /tmp/run_A8_stress.log A8
 fi
 exit $fail

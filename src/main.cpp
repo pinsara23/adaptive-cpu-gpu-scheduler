@@ -161,8 +161,8 @@ int main(int argc, char** argv) {
         return 0;
     }
     else {
-        cerr << "Error: Unknown algorithm identifier '" << algo << "'\n";
-        cerr << "Usage: ./video_pipeline [A0..A8 [--gpu=blur|blurgray]|CUDA_INFO|TOPO|PCIE_BENCH|BLUR_CHECK [tol]|GRAY_CHECK [tol]|FRONT_CHECK [tol]] [--no-encode]\n";
+        cerr << "Error: Unknown algorithm identifier (use --gpu=blur, --gpu=blurgray or --gpu=front)'" << algo << "'\n";
+        cerr << "Usage: ./video_pipeline [A0..A8 [--gpu=blur|blurgray]|front|CUDA_INFO|TOPO|PCIE_BENCH|BLUR_CHECK [tol]|GRAY_CHECK [tol]|FRONT_CHECK [tol]] [--no-encode]\n";
         return -1;
     }
 

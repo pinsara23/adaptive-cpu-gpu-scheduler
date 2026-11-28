@@ -1,10 +1,10 @@
 # HPC Project Progress
 
 ## Current status
-- Current stage: GPU roadmap step 2a (R1b: BGR->gray fused into the GPU blur) COMPLETE (2026-11-24): GpuMode::BlurGray exact vs OpenCV (GRAY_CHECK 0 diffs), `--gpu=blur|blurgray` for A6/A7/A8, all md5-identical to A0, benchmarked both modes. NEXT: step 2b (resize on the GPU, "front on GPU"), then define A9
-- Last updated: 2026-11-24
+- Current stage: GPU roadmap step 2 COMPLETE (2026-11-29): 2a BlurGray (blur+gray on GPU) and 2b Front (resize+blur+gray on GPU), both bit-exact vs OpenCV (GRAY_CHECK, FRONT_CHECK 0 diffs), `--gpu=blur|blurgray|front` for A6/A7/A8, all 32 verify runs md5-identical to A0, benchmarked both modes incl. equal thread budgets. NEXT: decide the A9 pre-study (GPU sensitivity sweep, Finding 33), then define A9
+- Last updated: 2026-11-29
 - Official CPU baseline v2 measured on commit b7a2a6c; re-confirmed on f477a60 and f6f573b (medians within noise). Day-to-day machine drift ~5% (A0 noenc 2.18-2.29 s): compare only within one interleaved bench run
-- Commits: de2736e + follow-up (CUDA optional build), f477a60 (5a), f6f573b (5b), 8030e35 (GPU setup time, extended CUDA_INFO), 46a308d (5c: A7 + GPU_STREAM_BENCH, old A7 removed), 9a49958 (bench/verify parsing fix), 275a896 (PROGRESS Stage 5), Stage 6 main commit (new A8, before dd0679f), dd0679f (A8 pinning opt-in), 9bf0be7 (Stage 6 benchmark CSVs + older result CSVs), ca1c818 (old 3x3 GPU path removed), 60dd861 (PROGRESS Stage 6), step 2a.1 (tail split), step 2a.2 (BlurGray + GRAY_CHECK + tools/gray_probe.cpp), 51da98d = step 2a.3 (--gpu flag; HEAD for the step 2a benchmarks)
+- Commits: de2736e + follow-up (CUDA optional build), f477a60 (5a), f6f573b (5b), 8030e35 (GPU setup time, extended CUDA_INFO), 46a308d (5c: A7 + GPU_STREAM_BENCH, old A7 removed), 9a49958 (bench/verify parsing fix), 275a896 (PROGRESS Stage 5), Stage 6 main commit (new A8, before dd0679f), dd0679f (A8 pinning opt-in), 9bf0be7 (Stage 6 benchmark CSVs + older result CSVs), ca1c818 (old 3x3 GPU path removed), 60dd861 (PROGRESS Stage 6), step 2a.1 (tail split), step 2a.2 (BlurGray + GRAY_CHECK + tools/gray_probe.cpp), 51da98d = step 2a.3 (--gpu flag; HEAD for the step 2a benchmarks), PROGRESS step 2a, step 2b.2 (Front mode + FRONT_CHECK + tools/resize_probe.cpp), e956981 = step 2b.3 (--gpu=front in A6/A7/A8; HEAD for the step 2b benchmarks)
 
 ## Stage status
 | Stage | Status |
@@ -16,7 +16,7 @@
 | 5 CUDA/GPU | Done (blur-only GPU path): exact GPU blur, error checks, BLUR_CHECK, PCIE_BENCH (5a); A6 single-stream (5b); A7 fixed multi-stream with slot pool and safe buffer reuse, GPU_STREAM_BENCH (5c). All GPU algorithms md5-identical to A0 |
 | 6 CPU-GPU overlap (A8) | Done: stage pipeline (decode -> R resize -> GPU thread with S=2 async streams -> T tail -> reorder), pinned-pair pool ownership hand-off, md5-identical to A0 (incl. zero-slack stress), benchmarked both modes and at equal thread budgets |
 | GPU roadmap step 2a (R1b) | Done: fused blur+gray kernel exact (GRAY_CHECK), `--gpu=blurgray` in A6/A7/A8, md5-identical to A0 (incl. zero-slack stress), benchmarked both modes |
-| GPU roadmap step 2b (front on GPU) | Next |
+| GPU roadmap step 2b (front on GPU) | Done: GPU resize exact (resize_probe + FRONT_CHECK), `--gpu=front` in A6/A7/A8 (A8 R stage = stage-in copy), md5-identical to A0 (incl. zero-slack stress), benchmarked both modes and at 9/12-thread budgets |
 | 7-12 | Not started (correct per plan) |
 
 ## Algorithm status
@@ -28,10 +28,10 @@
 | A3 static | verified | per-worker queues, frame_id % workers |
 | A4 dynamic | verified | one shared bounded queue (20) |
 | A5 pinned | verified | topology-aware pinning: main CPU 0, workers 2,4,6,8 (one per P-core first) |
-| A6 single-stream GPU | verified, benchmarked | one thread, one stream, synchronous; `--gpu=blur` (default): blur on GPU, rest via process_tail_cpu, 1.04-1.06x vs A0; `--gpu=blurgray`: blur+gray on GPU, process_tail_gray_cpu, 1.16x vs A0 compute-only (1.09x vs A6 blur); md5-identical to A0 in both modes |
-| A7 fixed multi-stream GPU | verified, benchmarked | `A7 M S [--gpu=...]`: A4 structure, M CPU workers share S GPU stream slots; md5-identical to A0 (1/1, 4/2, 8/8, both GPU modes); compute-only 8/2: blur 4.64x, blurgray 5.23x vs A0; full mode = A4 (encode ceiling) |
-| A8 CPU-GPU stage pipeline | verified, benchmarked | `A8 T R [--gpu=...]` (tail workers, resize workers; defaults 6 1; S=2 fixed); md5-identical to A0 (1/1, 6/1, 8/2, 8/2 with HPC_A8_SLACK=0, both GPU modes); unpinned by default (HPC_A8_PIN=1 opt-in). Best compute-only: 8/2 blurgray 0.383 s = 5.96x vs A0. Full: encode-bound (1.86-1.88x) |
-| A9, A10, A11 | not started | A9 after GPU roadmap step 2b (Finding 19) |
+| A6 single-stream GPU | verified, benchmarked | one thread, one stream, synchronous; `--gpu=blur` (default): 1.06x vs A0 compute-only; `--gpu=blurgray`: 1.16x; `--gpu=front`: 1.42x compute-only, 1.18x full (only GPU algorithm that gains in full mode); md5-identical to A0 in all modes |
+| A7 fixed multi-stream GPU | verified, benchmarked | `A7 M S [--gpu=...]`: A4 structure, M CPU workers share S GPU stream slots; md5-identical to A0 (1/1, 4/2, 8/8, all GPU modes); compute-only 8/2: blur 4.68x, blurgray 5.28x, front 6.22x vs A0; 11/2 front 0.326 s = 7.02x (best, tied with A8 9/1 front); full mode = A4 (encode ceiling) |
+| A8 CPU-GPU stage pipeline | verified, benchmarked | `A8 T R [--gpu=...]` (tail workers, R workers = resize, or stage-in copy in front mode; defaults 6 1; S=2 fixed); md5-identical to A0 (1/1, 6/1, 8/2, 8/2 with HPC_A8_SLACK=0, all GPU modes); unpinned by default (HPC_A8_PIN=1 opt-in). Best compute-only: 9/1 front 0.332 s = 6.89x vs A0. Full: encode-bound (1.89-1.90x) |
+| A9, A10, A11 | not started | A9 after a GPU sensitivity pre-study (Findings 19, 33) |
 
 ## Environment
 - Ubuntu 24.04.5 LTS, kernel 7.0.0-38-generic
@@ -48,7 +48,7 @@
 - CMakeLists.txt: default Release; optional CUDA (HPC_ENABLE_CUDA, auto-detected via check_language); defines HPC_HAS_CUDA when CUDA is available; GPU sources (gpu_pipeline.cu, gpu_blur.cu, gpu_selftest.cpp, a8_pipeline.cpp) only in CUDA builds
 - include/: bounded_queue.hpp, config.hpp, cpu_pipeline.hpp, cpu_topology.hpp, cuda_check.hpp, filters.hpp, frame_reorder.hpp, frame_task.hpp, gpu_blur.hpp, gpu_mode.hpp, gpu_pipeline.hpp, gpu_selftest.hpp, gpu_slot_pool.hpp, pinned_pair_pool.hpp, pipeline.hpp, trace_manager.hpp
 - src/: a8_pipeline.cpp, cpu_pipeline.cpp, cpu_topology.cpp, filters.cpp, frame_reorder.cpp, gpu_blur.cu, gpu_pipeline.cu (CUDA_INFO only), gpu_selftest.cpp (GPU files CUDA builds only), main.cpp, pipeline.cpp (A0-A7; A6/A7 inside #ifdef HPC_HAS_CUDA), trace_manager.cpp
-- tools/: gray_probe.cpp (one-off diagnostic, not in CMake; build with `g++ -O2 -std=c++17 tools/gray_probe.cpp -o /tmp/gray_probe $(pkg-config --cflags --libs opencv4)`)
+- tools/: gray_probe.cpp, resize_probe.cpp (one-off diagnostics, not in CMake; build with `g++ -O2 -std=c++17 tools/<name>.cpp -o /tmp/<name> $(pkg-config --cflags --libs opencv4)`; resize_probe takes the video path, run from repo root)
 - Stage 5a: cuda_check.hpp (CUDA_CHECK throws, CUDA_WARN for cleanup); gpu_blur.hpp/.cu (GpuBlur5: separable [1 4 6 4 1] kernels blur5_h/blur5_v, 32x8 blocks, non-blocking stream, 4 CUDA events; run_pcie_bench); gpu_selftest.hpp/.cpp (BLUR_CHECK). main.cpp commands PCIE_BENCH and BLUR_CHECK [tol]
 - Stage 5b: filters::resize_into; process_tail_cpu; process_frame_cpu = resize + blur + process_tail_cpu; run_a6_gpu_pipeline (traces/a6_trace.csv, traces/a6_gpu_timings.csv); A6 prints GPU Setup Time
 - Stage 5c: PinnedBuffer (RAII pinned host memory); GpuBlur5 optional own host buffers (own_host_buffers=false), run_sync(h_in, h_out) with caller's pinned buffers, async enqueue()/wait(); gpu_slot_pool.hpp (GpuSlotPool: S x GpuBlur5 without host buffers, acquire/release counting semaphore); run_a7_multistream_pipeline (`A7 M S`, defaults 4 2; traces/a7_trace.csv incl. gpu_wait; traces/a7_gpu_timings.csv with worker, slot, wait, H2D/kernel/D2H/wall; prints GPU Setup Time, GPU medians, slot wait mean/median); run_gpu_stream_bench (`GPU_STREAM_BENCH [frames=200] [max_streams=8]`); old run_a7_concurrent_pipeline deleted; main.cpp validates A7 args (>= 1)
@@ -66,15 +66,22 @@
   - 2a.3 gpu_mode.hpp (new, header-only, also in CPU-only builds): enum class GpuMode {Blur, BlurGray}, gpu_mode_name, parse_gpu_mode, gpu_out_channels. config::gpu_mode (default Blur). main.cpp: `--gpu=blur|blurgray` parsed anywhere (like --no-encode; unknown value -> error, exit -1; ignored by A0-A5). GpuSlotPool(…, mode) + out_bytes(); PinnedPairPool(K, in_bytes, out_bytes). process_tail_after_gpu(gpu_out, mode, …) picks the BGR or gray tail. A6/A7/A8 construct the GPU objects with the mode, size output buffers with out_bytes(), wrap outputs as CV_8UC(gpu_out_channels(mode)), print the mode in the header and in the "GPU <mode> per frame" line
   - scripts/verify_cpu.sh: adds blurgray runs (A6, A7 1 1, 4 2, 8 8, A8 1 1, 6 1, 8 2) and a blurgray zero-slack stress run (24 checks total in CUDA builds)
   - scripts/bench_cpu.sh: specs may contain `--gpu=<mode>`; CSV header `algo,workers,gpu,run,total_s,sys_s,faults,maxrss_kb` (gpu = `-` when no flag, i.e. blur for A6-A8); summary grouped by (algo, workers, gpu). Older CSVs have no gpu column
+- GPU roadmap step 2b (2026-11-25 to 2026-11-29):
+  - 2b.1 tools/resize_probe.cpp: four candidate re-implementations of cv::resize(INTER_LINEAR, 8-bit) vs OpenCV on random images (768x432 -> 1280x720 at 3 and 1 channels, 37x23 -> 61x41, 100x60 -> 161x97, 1280x720 -> 768x432) and all video frames; also prints INTER_LINEAR vs INTER_LINEAR_EXACT
+  - 2b.2 gpu_mode.hpp: GpuMode::Front ("front"); gpu_out_channels = 1 for BlurGray and Front. gpu_blur: GpuBlurTimings.resize_ms; GpuBlur5(…, mode, src_width, src_height) (Front: host input = decoded size); members src_width_/src_height_, bytes_ (working frame), in_bytes_ (host input), out_bytes_; Front device buffers d_src_ (decoded), d_xtab_/d_ytab_ (int4 per output column/row: {src0, src1, w0, w1}, built on the host at setup by make_linear_table with the probe's float maths, std::lrintf = cvRound); kernel resize_linear_8u3 (one thread per output pixel, exact horizontal sums, SIMD-style vertical); enqueue: H2D -> [resize] -> blur5_h -> blur5_v_gray (any gray mode) -> D2H; 5 CUDA events (h2d, resize, kernel, d2h); in_bytes(); download_resized() (check helper). cpu_pipeline: process_tail_after_gpu chooses the tail by gpu_out_channels. gpu_selftest: FRONT_CHECK [tol] (front_synthetic + all video frames; checks GPU resized frame vs filters::resize_frame AND final gray vs resize_frame + apply_blur + apply_gray)
+  - 2b.3 parse_gpu_mode accepts "front". GpuSlotPool(…, mode, src_w, src_h) + in_bytes(). cpu_pipeline: stage_gpu_input(decoded, mode, pinned_in, in_bytes, W, H, …): Front = memcpy of the decoded frame (asserts CV_8UC3, continuous, size = in_bytes; trace event `stage_in`), other modes = resize_into pinned (trace `resize`). A6/A7/A8 read the decoded size from CAP_PROP_FRAME_WIDTH/HEIGHT, stage input via stage_gpu_input, size host inputs with in_bytes(); A8 pairs = PinnedPairPool(K, slots.in_bytes(), slots.out_bytes()), R role printed as `stagein` in front mode. GPU timing CSVs (a6/a7/a8_gpu_timings.csv) gain resize_ms; summary lines print resize time
+  - scripts/verify_cpu.sh: adds front runs (A6, A7 1 1, 4 2, 8 8, A8 1 1, 6 1, 8 2) and a front zero-slack stress run (32 checks total in CUDA builds)
 - CUDA_INFO prints copy engines, L2, memory bus/clock, GPU clock, registers/shared memory/threads per SM, warp size
 - scripts/: verify_cpu.sh, bench_cpu.sh (warm-up, interleaved repeats, median/min/max, sys/faults/RSS, machine-state header incl. mode and GPU name, frames-emitted check, MODE=full|noenc, GPU=0 to skip, ONLY="..." subset; anchored result patterns ^Total Time:, ^Total Frames:, ^Frames Emitted:), stage_means.py (per-stage n/mean/median from trace CSVs; A0 trace is traces/sequential_trace.csv)
-- results/: baseline v2 CSVs (20261115_131917/132142); re-checks 20261116_0117/0119; f6f573b incl. A6 (20261116_013328/013619); A7 matrix cpu_bench_noenc_20261117_000557.csv and full 20261117_000656; Stage 6: cpu_bench_noenc_20261119_020224.csv, cpu_bench_full_20261119_020305.csv, cpu_bench_noenc_20261119_021031.csv (equal thread budget; shown untracked in git on 2026-11-20, commit it); step 2a: cpu_bench_noenc_20261124_021047.csv, cpu_bench_full_20261124_021221.csv; pcie_bench_20261116_*.txt
+- results/: baseline v2 CSVs (20261115_131917/132142); re-checks 20261116_0117/0119; f6f573b incl. A6 (20261116_013328/013619); A7 matrix cpu_bench_noenc_20261117_000557.csv and full 20261117_000656; Stage 6: cpu_bench_noenc_20261119_020224.csv, cpu_bench_full_20261119_020305.csv, cpu_bench_noenc_20261119_021031.csv (equal thread budget; shown untracked in git on 2026-11-20, commit it); step 2a: cpu_bench_noenc_20261124_021047.csv, cpu_bench_full_20261124_021221.csv; step 2b: cpu_bench_noenc_20261129_012557.csv, cpu_bench_full_20261129_012804.csv; pcie_bench_20261116_*.txt
 - Repo also has docs/PROGRESS.md (local copy of this file; keep in sync)
 
 ## Verified functionality
 - A0-A5 outputs bit-identical to A0 reference (decoded-frame md5, 377/377) after every change, including all Stage 5, Stage 6 and step 2a work
-- A6 and A7 (1/1, 4/2, 8/8) outputs bit-identical to A0 reference (377/377) in both GPU modes; Frames Emitted = 377 in both measurement modes. A7 8/8 is the buffer-race stress case
-- A8 (1/1, 6/1, 8/2, and 8/2 with HPC_A8_SLACK=0) bit-identical to A0 reference (377/377) in both GPU modes; the Q2/Q3 try_push invariant never fired (a failure aborts with exit code 2)
+- A6 and A7 (1/1, 4/2, 8/8) outputs bit-identical to A0 reference (377/377) in all three GPU modes (blur, blurgray, front); Frames Emitted = 377 in both measurement modes. A7 8/8 is the buffer-race stress case
+- A8 (1/1, 6/1, 8/2, and 8/2 with HPC_A8_SLACK=0) bit-identical to A0 reference (377/377) in all three GPU modes; the Q2/Q3 try_push invariant never fired (a failure aborts with exit code 2)
+- GPU front (Front mode: resize + blur + gray) BIT-IDENTICAL to filters::resize_frame + apply_blur + apply_gray: resize stage 0 / 1,042,329,600 and final gray 0 / 347,443,200 differing values over 377 video frames; synthetic 768x432 -> 1280x720, 37x23 -> 61x41, 100x60 -> 161x97, 1280x720 -> 768x432 all exact (FRONT_CHECK, tolerance 0)
+- cv::resize(INTER_LINEAR, 8-bit) on this build reproduced exactly by "candidate B" (tools/resize_probe.cpp): 0 differences on all probe groups and 377 frames
 - A8 logic was also exercised before hardware runs with a fake-GPU harness (development check only, not a measurement)
 - Every A0-A8 run reports Frames Emitted = 377 in both measurement modes; reorder fails loudly on missing/stranded/duplicate frames
 - --no-encode mode: same processing, no write, real outputs untouched (writes noencode_*.mp4)
@@ -336,6 +343,79 @@ A8 stage summaries, compute-only, single runs (ms/frame):
 | 8/2 | blur | 0.851 / 0.149 / 0.808 / 2.025 | 1.625 / 72.1% | 8.283 / 91.9% | 0.633 | 5.0% |
 | 8/2 | blurgray | 0.741 / 0.107 / 0.231 / 1.106 | 1.603 / 79.3% | 7.583 / 93.8% | 0.391 | 3.9% |
 
+## Test results: GPU roadmap step 2b, front on GPU (2026-11-25 / 2026-11-29)
+Per-stage check medians (FRONT_CHECK, sequential, one stream, pinned, synchronous; single run):
+| part | ms |
+|---|---|
+| CPU resize + blur + gray, 1 thread | 2.121 |
+| GPU H2D (995,328 B decoded frame) | 0.105 |
+| GPU resize kernel | 0.056 |
+| GPU blur + gray kernels | 0.105 |
+| GPU D2H (921,600 B gray) | 0.097 |
+| GPU wall (host) | 0.372 |
+- Bytes over PCIe per frame: 5.53 MB (R1 blur) -> 3.69 MB (blurgray) -> 1.92 MB (front)
+
+resize_probe (2b.1), differing values / total, max |d| (candidate B = float coords + SIMD-style vertical; A = float coords + scalar >>22; C, D = same with double coords):
+| group | A | B | C | D |
+|---|---|---|---|---|
+| 768x432 -> 1280x720 ch3, 10 random | 2,795,973 / 27.6M, 1 | 0 | 0 | = A |
+| 768x432 -> 1280x720 ch1, 3 random | 279,969 / 2.76M, 1 | 0 | 0 | = A |
+| 37x23 -> 61x41 ch3, 20 random | 18,649 / 150,060, 1 | 0 | 0 | = A |
+| 100x60 -> 161x97 ch3, 10 random | 59,819 / 468,510, 1 | 0 | 0 | = A |
+| 1280x720 -> 768x432 ch3, 3 random | 242,516 / 2.99M, 1 | 0 | 0 | = A |
+| video, 377 frames | 56,118,486 / 1.04G, 1 | 0 | 0 | = A |
+- INTER_LINEAR vs INTER_LINEAR_EXACT (1 random 768x432 ch3): 412,506 / 2,764,800 differ (max 1)
+
+Benchmark, compute-only (commit e956981, 5 repeats after warm-up, interleaved; results/cpu_bench_noenc_20261129_012557.csv):
+| threads | algo | cfg | gpu | median s | min-max | vs A0 | sys s | RSS MB |
+|---|---|---|---|---|---|---|---|---|
+| 1 | A0 | - | - | 2.286 | 2.276-2.303 | 1.00 | 0.05 | 136 |
+| 1 | A6 | - | blur | 2.148 | 2.139-2.163 | 1.06 | 0.24 | 227 |
+| 1 | A6 | - | blurgray | 1.970 | 1.943-1.985 | 1.16 | 0.19 | 226 |
+| 1 | A6 | - | front | 1.615 | 1.598-1.633 | 1.42 | 0.19 | 225 |
+| 9 | A4 | 8 | - | 0.516 | 0.505-0.526 | 4.43 | 0.11 | 264 |
+| 9 | A7 | 8/2 | blur | 0.488 | 0.481-0.491 | 4.68 | 0.25 | 350 |
+| 9 | A7 | 8/2 | blurgray | 0.433 | 0.423-0.436 | 5.28 | 0.23 | 328 |
+| 9 | A7 | 8/2 | front | 0.368 | 0.361-0.372 | 6.22 | 0.23 | 312 |
+| 9 | A8 | 6/1 | blur | 0.487 | 0.473-0.500 | 4.69 | 0.24 | 353 |
+| 9 | A8 | 6/1 | blurgray | 0.453 | 0.446-0.464 | 5.04 | 0.23 | 325 |
+| 9 | A8 | 6/1 | front | 0.381 | 0.380-0.383 | 5.99 | 0.22 | 303 |
+| 12 | A4 | 11 | - | 0.471 | 0.456-0.475 | 4.85 | 0.14 | 307 |
+| 12 | A7 | 11/2 | blurgray | 0.397 | 0.389-0.401 | 5.76 | 0.25 | 358 |
+| 12 | A7 | 11/2 | front | 0.326 | 0.323-0.335 | 7.02 | 0.25 | 339 |
+| 12 | A8 | 8/2 | blur | 0.426 | 0.422-0.433 | 5.37 | 0.26 | 387 |
+| 12 | A8 | 8/2 | blurgray | 0.380 | 0.370-0.390 | 6.01 | 0.25 | 352 |
+| 12 | A8 | 8/2 | front | 0.345 | 0.343-0.358 | 6.63 | 0.23 | 324 |
+| 12 | A8 | 9/1 | front | 0.332 | 0.326-0.339 | 6.89 | 0.24 | 331 |
+- front vs blurgray, same config: non-overlapping for every config (A6 1.22x, A7 8/2 1.18x, A8 6/1 1.19x, A7 11/2 1.22x, A8 8/2 1.10x)
+- 9 threads, front: A7 8/2 0.368 (0.361-0.372) vs A8 6/1 0.381 (0.380-0.383): non-overlapping, A7 faster
+- 12 threads, front: A7 11/2 0.326 (0.323-0.335) vs A8 9/1 0.332 (0.326-0.339): overlap (tie); both beat A8 8/2 front 0.345 (0.343-0.358), non-overlapping
+- 12 threads, blurgray: A7 11/2 0.397 (0.389-0.401) vs A8 8/2 0.380 (0.370-0.390): overlap (tie)
+
+Benchmark, full mode (same commit and session; results/cpu_bench_full_20261129_012804.csv):
+| algo | cfg | gpu | median s | min-max | vs A0 |
+|---|---|---|---|---|---|
+| A0 | - | - | 4.410 | 4.352-4.419 | 1.00 |
+| A6 | - | blurgray | 4.089 | 4.028-4.094 | 1.08 |
+| A6 | - | front | 3.734 | 3.681-3.736 | 1.18 |
+| A4 | 8 | - | 2.372 | 2.356-2.427 | 1.86 |
+| A7 | 8/2 | blurgray | 2.371 | 2.347-2.394 | 1.86 |
+| A7 | 8/2 | front | 2.336 | 2.312-2.351 | 1.89 |
+| A8 | 4/1 | blurgray | 2.331 | 2.315-2.380 | 1.89 |
+| A8 | 4/1 | front | 2.322 | 2.303-2.339 | 1.90 |
+| A8 | 8/2 | blurgray | 2.317 | 2.311-2.358 | 1.90 |
+| A8 | 8/2 | front | 2.333 | 2.313-2.351 | 1.89 |
+- A6 front vs blurgray: non-overlapping (1.10x). All parallel algorithms: front vs blurgray ranges overlap (encode ceiling, Finding 1)
+
+A8 stage summaries, front mode, compute-only, single runs (ms/frame):
+| config | Total s | GPU H2D / resize / kern / D2H / submit-to-done | stage-in busy / util / pool wait | tail busy / util / Q3 pop wait | gpu thread util |
+|---|---|---|---|---|---|
+| 6/1 (blurgray, for comparison) | 0.455 | 0.482 / 0.002 / 0.107 / 0.143 / 0.762 | resize 1.150 / 95.2% / 0.000 | 6.045 / 83.4% / 1.118 | 5.0% |
+| 6/1 | 0.376 | 0.249 / 0.055 / 0.100 / 0.176 / 0.616 | 0.227 / 22.7% / 0.692 | 5.655 / 94.5% / 0.232 | 6.2% |
+| 8/2 | - | 0.288 / 0.058 / 0.106 / 0.205 / 0.717 | 0.291 / 16.9% / 1.268 | 6.468 / 94.1% / 0.315 | 6.0% |
+| 9/1 | - | 0.316 / 0.055 / 0.100 / 0.233 / 0.753 | 0.339 / 38.6% / 0.468 | 7.448 / 94.1% / 0.354 | 6.0% |
+- Single runs of A6 front (2b.3): compute-only 1.611 s; GPU H2D 0.114, resize 0.052, kernels 0.099, D2H 0.099, wall 0.373 ms
+
 ## Findings (supported by data; mechanisms marked as hypotheses)
 1. Serial encode caps full-pipeline speedup at ~1.85-1.9x: encode ~5.9 ms/frame under the reorder lock ~= 6.1 ms/frame achieved; ceiling lifts when encode is removed (compute-only scales to 4.5x at 8 workers). Also caps all GPU algorithms in full mode (A7 = A4; A8 1.86-1.91x; blurgray changes nothing in full mode)
 2. Default glibc allocation cost ~1 s/run of kernel page-fault time; fixed with process-wide mallopt (HPC_NO_MALLOC_TUNE=1 restores default)
@@ -366,11 +446,17 @@ A8 stage summaries, compute-only, single runs (ms/frame):
 27. blurgray is faster than blur in compute-only mode for every GPU algorithm (non-overlapping ranges, 2026-11-24): A6 1.09x, A7 8/2 1.13x, A8 6/1 1.06x, 6/2 1.08x, 8/2 1.10x. A6 saves 0.47 ms/frame, matching the per-stage prediction (GPU wall -0.205 ms + CPU cvtColor 0.29 ms = 0.50 ms; arithmetic from single runs). Best compute-only result so far: A8 8/2 blurgray 0.383 s = 5.96x vs A0. Full mode: no difference (Finding 1). Also: RSS -20 to -35 MB, sys time and page faults slightly lower
 28. Placing more work on the GPU shifts the A8 bottleneck, and a fixed stage-to-thread split does not follow it (stage summaries, single runs): A8 6/1 blurgray becomes resize-bound (single resize thread 95% util; tails drop to 80% util and wait 1.34 ms/frame on Q3 vs 0.74 with blur), so it gains least (1.06x); at 9 threads A7 8/2 blurgray (0.437 s) now beats A8 6/1 blurgray (0.459 s), non-overlapping, whereas with blur they tied (Finding 22). A8 8/2 (2 resize threads) stays tail-bound (tail util 92-94% in both modes) and gains 1.10x; pipeline model T / tail-busy predicts 8/8.28 -> 8/7.58 ms, ratio 1.09, vs measured 1.10. Per-frame tail cost fell by more than the removed cvtColor (6/1: -1.14 ms, 8/2: -0.70 ms vs ~0.3-0.4 ms cvtColor under load); hypothesis (untested): less inter-thread contention when tails are less busy, plus a smaller (0.92 MB) gray input. Consequences: (a) the next GPU step (resize on the GPU, step 2b) targets exactly the new A8 bottleneck; (b) the best thread split per stage depends on GPU placement -> motivation for adaptive stage/thread allocation in A10
 
+29. OpenCV 4.6 (this build) cv::resize(INTER_LINEAR) for 8-bit images = float coordinate maths (f = (float)((d + 0.5) * scale - 0.5), floor, 11-bit weights cvRound((1-f)*2048) / cvRound(f*2048); columns: index clamped and weights 2048/0 at the edges; rows: weights kept, row index clamped at fetch) + horizontal exact integer sums + SIMD-style vertical pass ((H0>>4)*b0 >> 16) + ((H1>>4)*b1 >> 16), then (m+2) >> 2. Verified with 0 differences on 377 video frames and random images at the pipeline size (1 and 3 channels), odd sizes and a downscale (tools/resize_probe.cpp). The textbook scalar form (b0*H0 + b1*H1 + 2^21) >> 22 differs by 1 in ~10% of values; INTER_LINEAR_EXACT differs from INTER_LINEAR in ~15%. The GPU kernel reproduces it (FRONT_CHECK 0 diffs). Consequence: the whole front (resize + blur + gray) on the GPU is bit-exact, no tolerance or in-process --check needed, md5 identity holds for all GPU modes. Caveat as Finding 25: other OpenCV builds may differ; FRONT_CHECK / resize_probe are the per-machine guards
+30. Front per-frame GPU cost (sequential, single run): H2D 0.105, resize 0.056, blur+gray 0.105, D2H 0.097 ms, GPU wall 0.372 ms, replacing 2.12 ms of single-thread CPU work (R1: 0.743 ms wall for 1.08 ms of CPU work). PCIe bytes per frame 1.92 MB vs 5.53 MB in R1. Under A8 load (single runs): H2D 0.25-0.32, D2H 0.18-0.23, submit-to-done 0.62-0.75 ms
+31. front is the fastest GPU mode in compute-only mode for every algorithm and configuration (non-overlapping ranges, 2026-11-29): vs blurgray A6 1.22x, A7 8/2 1.18x, A8 6/1 1.19x, A7 11/2 1.22x, A8 8/2 1.10x; vs blur (whole step 2) A6 1.33x, A7 8/2 1.33x, A8 6/1 1.28x, A8 8/2 1.23x. Best compute-only results: A7 11/2 front 0.326 s (7.02x vs A0) and A8 9/1 front 0.332 s (6.89x), tied. Full mode: parallel algorithms stay at 1.86-1.90x (encode ceiling, Finding 1); the sequential A6 is not capped and gains (front 3.734 s vs blurgray 4.089 s, 1.10x; 1.18x vs A0). front also lowers RSS (A8 6/1 303 MB vs 353 MB with blur) and page faults
+32. In front mode the A8 R stage is a 0.23-0.34 ms copy (17-39% util) that waits on the pinned-pair pool, and A8 is tail-bound (tail util 94% in 6/1, 8/2, 9/1; single runs). One R thread is enough: at 12 threads A8 9/1 front (0.332 s) beats 8/2 front (0.345 s), non-overlapping. Per-frame tail cost rises with the number of tails (5.66 / 6.47 / 7.45 ms at 6 / 8 / 9 tails, single runs; contention, Finding 23), and the simple T / tail-busy model ranks 8/2 above 9/1, the opposite of the measurement: the model is not reliable for choosing between near-equal splits (the second R thread also consumes CPU) -> measure. Equal thread budgets: at 9 threads A7 8/2 front (0.368 s) beats A8 6/1 front (0.381 s), non-overlapping; at 12 threads A7 11/2 front = A8 9/1 front (overlap) and both beat A8 8/2 front. The A8 advantage over A7 at 12 threads seen with blur (Finding 22) does not persist with blurgray or front. Hypothesis (untested): with less GPU time per frame, A7 workers lose less time blocking on the GPU (the mechanism Finding 22 credited to A8), while A8 still spends 2 threads on light roles (GPU thread ~6% busy, stage-in). Consequence for A10: the best algorithm and the best stage/thread split depend on GPU placement and thread budget (with Finding 28)
+33. The GPU is still lightly loaded in front mode: GPU thread ~6% busy; kernels ~0.16 ms per frame against ~0.88 ms per frame achieved by A8 9/1; the CPU tail (CLAHE ~45% of A0 compute, plus Sobel and sharpen) is the limit. Consequences: (a) for A9, the tuning headroom of GPU parameters (streams, block shape) at 720p is likely small; it should be measured (including higher resolutions, Finding 19) before A9 is defined; (b) roadmap step 3 (Sobel + sharpen on GPU) conflicts with the contiguity constraint while CLAHE stays on the CPU: it would need a second round trip (GPU-CPU-GPU, ~0.92 MB each way), so it is only natural after CLAHE on the GPU (step 4)
+
 ## Stage 5 decisions (2026-11-15)
 - M1 GPU blur definition: exact integer equivalent of cv::GaussianBlur(5x5, sigma 0): separable [1 4 6 4 1], BORDER_REFLECT_101, output (S + 128) >> 8. CONFIRMED: bit-identical, tolerance 0 (Finding 8)
-- Correctness checks: (a) per-stage: BLUR_CHECK, GRAY_CHECK; (b) end-to-end: GPU algorithms md5 vs A0 reference via verify_cpu.sh (A6, A7, A8 in both GPU modes confirmed). In-process --check remains the plan for later stages that are not bit-exact (resize if not exact, CLAHE)
+- Correctness checks: (a) per-stage: BLUR_CHECK, GRAY_CHECK, FRONT_CHECK (resize stage and final gray separately); (b) end-to-end: GPU algorithms md5 vs A0 reference via verify_cpu.sh (A6, A7, A8 in all three GPU modes confirmed). In-process --check not needed so far (resize turned out exact, Finding 29); remains the plan for a later stage that is not bit-exact (CLAHE)
 - M2: GPU algorithms use the same working resolution as the CPU path (1280x720). Done for A6, A7, A8
-- Placement: R1 = blur only on GPU, BGR in/out (2.76 MB each way). R1b = blur + gray on GPU (DONE in step 2a, exact). Next: R2 front on GPU (resize + blur + gray), then R3 +CLAHE (optional), R4 all stages
+- Placement: R1 = blur only on GPU, BGR in/out (2.76 MB each way). R1b = blur + gray on GPU (DONE in step 2a, exact). R2 = front on GPU, resize + blur + gray (DONE in step 2b, exact). Remaining options: R3 +CLAHE (optional, tolerance expected), R4 all stages; Sobel/sharpen alone only as GPU-CPU-GPU (Finding 33)
 - GPU code structure must allow changing which stages run on the GPU without a rewrite (needed by A10). Done via GpuMode + process_tail_after_gpu (step 2a)
 - GPU code keeps OpenCV out of .cu files; .cpp code uses gpu_blur.hpp via forward-declared CUDA handle types
 - Timing rule for GPU algorithms: GPU setup (CUDA context, buffers, one warm-up per stream) before the timer and reported as "GPU Setup Time"; GPU sub-stage times from CUDA events; Total Time boundary same as the matching CPU algorithm
@@ -403,23 +489,19 @@ A8 stage summaries, compute-only, single runs (ms/frame):
 - Constraint: stage order resize -> blur -> gray -> CLAHE -> Sobel -> sharpen; GPU work must be contiguous. Splits: "front on GPU" (resize+blur+gray on GPU; 995,328 B up at 768x432 BGR, 921,600 B down gray), "all on GPU" (needs CUDA CLAHE), "GPU-CPU-GPU" (not planned)
 - Step 1 (DONE, Stage 5): blur on GPU, A6 and A7 (and A8 in Stage 6)
 - Step 2a (DONE, 2026-11-24): BGR->gray fused into the blur (R1b, GpuMode::BlurGray, `--gpu=blurgray`), exact (Finding 25), benchmarked (Findings 26-28)
-- Step 2b (NEXT): resize on the GPU -> "front on GPU" (GpuMode::Front, `--gpu=front`). Plan (defined 2026-11-19):
-  - GPU input = decoded 768x432 BGR (995,328 B), resize -> blur -> gray on the GPU, gray out (921,600 B); bytes over PCIe 3.69 MB (R1b) -> 1.92 MB per frame. The resized 2.76 MB frame stays in VRAM
-  - cv::resize call uses default INTER_LINEAR (filters.cpp). Aim first for a bit-exact reproduction of OpenCV's 8-bit fixed-point bilinear path (11-bit coefficients; SIMD vertical pass); find the exact formula empirically like gray_probe (a resize probe comparing candidate formulas against cv::resize on this build), not from memory. Fallback: documented tolerance max |d| <= 1 per channel at the resize stage, with count/histogram of differences reported
-  - Checks: RESIZE_CHECK (GPU resize vs cv::resize, synthetic odd sizes incl. the real 768x432 -> 1280x720 + all video frames), FRONT_CHECK (resize+blur+gray vs CPU). If resize is not exact: in-process `--check` for A6/A7/A8 (thread finishing a frame also runs process_frame_cpu on the decoded frame; reports max |d|, differing pixels, mean |d|, PSNR on lines starting with "Check"; end-to-end threshold set after the first measurement and documented; --check runs are not benchmarks)
-  - CUDA events: 5 per frame (H2D, resize kernel, blur+gray kernels, D2H); GPU timing CSVs gain a resize_ms column
-  - A6/A7: in front mode the thread/worker copies the decoded frame (continuous, ~1 MB) into pinned input instead of resizing. A8 (D3 recommendation): R workers become a copy-in stage (pair.in sized for the decoded frame); expected (hypothesis) to remove the resize bottleneck of Finding 28. Optional later: decode directly into a Mat header over pinned memory (only if OpenCV reuses the buffer; check data pointer)
-  - Optional after correctness: fuse resize into the horizontal blur pass
-- Step 3: add Sobel and sharpen (3x3 stencils, likely exact with careful rounding/saturation; to verify); vehicle for the optional global-memory vs shared-memory tiling study
-- Step 4 (optional): CLAHE on GPU, only if measurements justify it (largest stage, ~45% of compute; largest development cost; tolerance expected)
+- Step 2b (DONE, 2026-11-29): resize on the GPU -> "front on GPU" (GpuMode::Front, `--gpu=front`): GPU input = decoded 768x432 BGR (995,328 B), resize -> blur -> gray on the GPU, gray out (921,600 B); exact (Finding 29, found empirically with tools/resize_probe.cpp; the planned ±1 tolerance and --check were not needed); FRONT_CHECK checks resize and final output separately; 5 CUDA events; A8 R workers = stage-in copy (D3); benchmarked (Findings 30-32). The predicted removal of the A8 resize bottleneck (Finding 28) was confirmed
+  - Optional later: decode directly into a Mat header over pinned memory (only if OpenCV reuses the buffer; check data pointer) to drop the stage-in copy; fuse resize into the horizontal blur pass. Low expected value while the CPU tail is the limit (Finding 33)
+- Step 3 (re-evaluated 2026-11-29, Finding 33): Sobel and sharpen on the GPU require CLAHE on the GPU first, or a GPU-CPU-GPU split with a second round trip. Not started; to be decided together with step 4
+- Step 4 (optional): CLAHE on GPU, only if measurements justify it (largest stage, ~45% of A0 compute and now the main limit; largest development cost; tolerance expected, so it would need the in-process --check)
 - Every added stage gets its own per-stage correctness check and CUDA-event timing before the next step
 - Custom CUDA kernels, not OpenCV's cv::cuda module (believed absent from the Ubuntu apt OpenCV 4.6 build)
-- Exactness method (learned in step 2a): verify OpenCV's integer formula empirically on this build with an exhaustive or large probe before writing the kernel; do not rely on recollection of OpenCV source (Finding 25)
+- Exactness method (learned in step 2a, reused in 2b): verify OpenCV's integer formula empirically on this build with an exhaustive or large probe of candidate formulas before writing the kernel; do not rely on recollection of OpenCV source (Findings 25, 29)
 
 ## Design decisions
 - Shared CPU stage chain: process_frame_cpu() = resize + blur + process_tail_cpu(); process_tail_cpu() = gray + process_tail_gray_cpu(); process_tail_gray_cpu() = CLAHE + Sobel + sharpen (cpu_pipeline.cpp). A0-A5 use process_frame_cpu; A6/A7/A8 use process_tail_after_gpu, which picks the BGR or gray tail from the GPU mode
-- GPU placement is a run-time mode, not a separate algorithm: GpuMode {Blur, BlurGray} (step 2b adds Front), selected with `--gpu=` (decisions D1/D2 of step 2, recommendations accepted 2026-11-20): blur stays selectable for reproducibility and as an A10 placement option; default stays blur until step 2b is benchmarked; a flag (not env var) so modes can be interleaved in one bench run
-- In blurgray mode the GPU trace stage keeps the name `blur` (it includes the gray conversion) and the CPU trace has no `gray` row
+- GPU placement is a run-time mode, not a separate algorithm: GpuMode {Blur, BlurGray, Front}, selected with `--gpu=`; GPU input is prepared by stage_gpu_input (copy in Front mode, CPU resize otherwise); the default stays blur (reproducibility of earlier results) — whether to change it is open (decisions D1/D2 of step 2, recommendations accepted 2026-11-20): blur stays selectable for reproducibility and as an A10 placement option; default stays blur until step 2b is benchmarked; a flag (not env var) so modes can be interleaved in one bench run
+- In blurgray and front modes the GPU trace stage keeps the name `blur` (it includes gray, and in front also resize) and the CPU trace has no `gray` row; in front mode the CPU `resize` event is replaced by `stage_in` (the copy)
+- A8 summary label of the R stage: `resize` or `stagein` (front)
 - Working resolution: config::TARGET_WIDTH/HEIGHT = 1280x720 (A0-A8)
 - Filters: GaussianBlur 5x5 sigma 0; BGR2GRAY (cvtColor); CLAHE clip 2.0, 8x8 tiles (grayscale); Sobel 3x3 blended 0.5/0.5; sharpen 3x3 kernel; output grayscale mp4v
 - Timing: steady_clock; Total Time = first read to writer released; setup and trace flush excluded; GPU algorithms print GPU Setup Time
@@ -442,8 +524,11 @@ A8 stage summaries, compute-only, single runs (ms/frame):
 - A8 stage summary is per role, not per thread: P-core vs E-core tail workers are not distinguishable (optional: per-thread rows or a CPU column via sched_getcpu)
 - A8 GPU thread spins during "GPU done wait" (default CUDA sync); visible in user CPU time, not in the summary's busy column
 - A8 R/T/slack not swept systematically (optional; may belong to A10). Finding 28 shows the best R/T depends on GPU placement
-- Equal-thread-budget comparison at 12 threads (A7 11/2 vs A8 8/2) not repeated in blurgray mode
 - Tail cost drop larger than the removed cvtColor (Finding 28) unexplained (hypothesis: contention)
+- Why the A8-over-A7 advantage at 12 threads (Finding 22) disappears with blurgray/front (Finding 32): hypothesis untested (A7 per-worker GPU wait could be measured from a7_gpu_timings / gpu_wait traces in each mode)
+- Tail cost grows with the number of tail workers (Finding 32); the simple pipeline model mis-ranks near-equal splits; per-thread/per-core breakdown not available (A8 summary is per role)
+- Default GPU mode still `blur`; changing it to `front` would change what plain `A6`/`A7`/`A8` runs measure (decide explicitly)
+- GPU_STREAM_BENCH and PCIE_BENCH cover Blur mode only
 - Role-aware placement (tails/encoding on P-cores, light threads on E-cores) and a dedicated writer thread on a P-core (D2 variant) untested: candidates for A10 (Finding 21)
 - Full-mode A8 gain mechanism (Finding 24) untested
 - All CPU stages slow 22-52% with 4 workers (Finding 17) and further with more threads (Finding 23); cause untested (perf: cache misses, memory bandwidth; per-core clock under load)
@@ -462,7 +547,7 @@ A8 stage summaries, compute-only, single runs (ms/frame):
 - Tracing overhead not measured (--no-trace flag planned)
 - NTFS vs ext4 effect on I/O not tested; scripts not executable on the NTFS mount (run with bash)
 - Git housekeeping (2026-11-20): .gitignore shows as modified, untracked a8_inputs.txt / a8_inputs2.txt, results/cpu_bench_noenc_20261119_021031.csv untracked although listed as committed in 9bf0be7 -> check and commit/clean
-- CPU-only build not re-checked after step 2a
+- CPU-only build not re-checked after step 2 (gpu_mode.hpp and stage_gpu_input are host-only code; should compile)
 - GPU timing CSVs have no mode column (mode only in stdout)
 - Input/output paths hardcoded; working resolution not a CLI option (needed for large-video tests)
 - Trace keeps all events in RAM (~2M events at 100k frames; likely fits in 16 GB but adds overhead)
@@ -476,7 +561,7 @@ A8 stage summaries, compute-only, single runs (ms/frame):
 
 ## Other machines (planned / optional)
 - Available: RTX 2060 desktop; AMD Ryzen PCs; one PC without NVIDIA GPU (CPU-only build, A0-A5)
-- Per machine: same input (check sha256), record lscpu/versions/power settings, run TOPO and compare with lscpu -e=CPU,CORE, make that machine's own A0 reference, verify_cpu.sh, bench both modes; keep result files tagged by machine. GPU machines: also CUDA_INFO, BLUR_CHECK, GRAY_CHECK (+ gray_probe if it fails), PCIE_BENCH with nvidia-smi link monitor, GPU_STREAM_BENCH
+- Per machine: same input (check sha256), record lscpu/versions/power settings, run TOPO and compare with lscpu -e=CPU,CORE, make that machine's own A0 reference, verify_cpu.sh, bench both modes; keep result files tagged by machine. GPU machines: also CUDA_INFO, BLUR_CHECK, GRAY_CHECK, FRONT_CHECK (+ gray_probe / resize_probe if one fails), PCIE_BENCH with nvidia-smi link monitor, GPU_STREAM_BENCH
 - Compare patterns (encode ceiling, SMT effect, scheduler ties, GPU transfer share, stream overlap, stage-pipeline vs frame-parallel, effect of pinning on hybrid vs non-hybrid CPUs, effect of GPU placement on the A8 bottleneck) more than raw times; software versions must be recorded
 
 ## Future evaluation goal (user decision 2026-11-15: max 100,000 frames)
@@ -487,8 +572,8 @@ A8 stage summaries, compute-only, single runs (ms/frame):
 - Needs before Stage 11: input-path and working-resolution CLI args, --no-trace (or periodic trace flush), per-video A0 references and frame counts in scripts, GPU VRAM check for large resolutions (~25 MB per 4K BGR frame). Longer videos also amortize GPU setup (Finding 14); higher resolutions increase GPU work (Finding 19)
 
 ## Next steps
-1. Housekeeping: commit the step 2a result CSVs and this PROGRESS (docs/PROGRESS.md); resolve the git items under Known issues; re-check the CPU-only build (-DHPC_ENABLE_CUDA=OFF) once
-2. GPU roadmap step 2b (NEXT): resize on the GPU ("front on GPU", GpuMode::Front, `--gpu=front`), following the plan under the roadmap: (2b.1) resize probe to find cv::resize's exact INTER_LINEAR 8-bit formula on this build (768x432 -> 1280x720 first, then other sizes); (2b.2) GPU resize kernel + RESIZE_CHECK; (2b.3) Front mode (resize + blur + gray) + FRONT_CHECK, `--check` only if resize is not exact; (2b.4) A6/A7/A8 front mode (A8 R stage = copy-in), verify, benchmark blur vs blurgray vs front interleaved, incl. equal thread budgets (9 and 12 threads)
-3. Define A9 (inputs/outputs/objective/candidate space/overheads/evaluation) once the GPU workload has real configuration sensitivity (Finding 19)
-4. Optional A8 experiments (may move into A10): role-aware placement, dedicated writer thread on a P-core, GpuBlur5::ready() polling, per-thread summary rows, R/T/slack sweep per GPU mode (Finding 28)
-5. Optional checks anytime: Nsight Systems timeline of A7 8 4, A8 8 2 and GPU_STREAM_BENCH if nsys is available (Findings 16, 20, 22); perf counters for the multi-worker slowdown (Findings 17, 23, 28)
+1. Housekeeping: commit the step 2 result CSVs and this PROGRESS (docs/PROGRESS.md); resolve the git items under Known issues; re-check the CPU-only build (-DHPC_ENABLE_CUDA=OFF) once
+2. Decide the next GPU direction (user decision pending; Finding 33). Options: (a) A9 pre-study (recommended): measure GPU configuration sensitivity before defining A9 — a GPU-only bench for Front mode (extend GPU_STREAM_BENCH: mode, streams 1-8, kernel block shapes, input/working resolutions 720p / 1080p / 4K from synthetic frames) to quantify the tuning headroom A9 could exploit; (b) CLAHE on the GPU (roadmap step 4; largest stage, tolerance expected, large effort), which would also make Sobel/sharpen on the GPU natural; (c) GPU-CPU-GPU split for Sobel/sharpen (extra round trip; low expected value)
+3. Define A9 (inputs/outputs/objective/candidate space/overheads/evaluation) from the pre-study results
+4. Optional A8 experiments (may move into A10): role-aware placement, dedicated writer thread on a P-core, GpuBlur5::ready() polling, per-thread summary rows, R/T/slack sweep per GPU mode (Findings 28, 32)
+5. Optional checks anytime: Nsight Systems timeline of A7 8 4, A8 8 2 and GPU_STREAM_BENCH if nsys is available (Findings 16, 20, 22, 32); perf counters for the multi-worker slowdown (Findings 17, 23, 28, 32)

@@ -4,6 +4,7 @@
 
 build/
 build-*/
+build_*/
 cmake-build-*/
 out/
 dist/
@@ -149,3 +150,6 @@ local_config.*
 
 # Generated traces
 traces/*.csv
+
+a8_inputs.txt
+a8_inputs2.txt

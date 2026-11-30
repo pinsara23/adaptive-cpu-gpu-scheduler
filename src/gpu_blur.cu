@@ -437,3 +437,7 @@ void run_gpu_stream_bench(int frames, int max_streams) {
         std::fflush(stdout);
     }
 }
+
+void gpu_mem_info(size_t& free_bytes, size_t& total_bytes) {
+    CUDA_CHECK(cudaMemGetInfo(&free_bytes, &total_bytes));
+}

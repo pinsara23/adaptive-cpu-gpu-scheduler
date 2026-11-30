@@ -5,6 +5,7 @@
 #include <opencv2/core.hpp>
 #include <malloc.h>
 #include <cstdlib>
+#include <vector>
 
 #include "gpu_pipeline.hpp"
 #include "cpu_topology.hpp"
@@ -12,6 +13,7 @@
 #ifdef HPC_HAS_CUDA
 #include "gpu_blur.hpp"
 #include "gpu_selftest.hpp"
+#include "gpu_sweep.hpp"
 #endif
 
 using namespace std;
@@ -121,6 +123,11 @@ int main(int argc, char** argv) {
         catch (const std::exception& e) { cerr << e.what() << "\n"; return 2; }
         return 0;
     }
+    else if (algo == "GPU_SWEEP") {
+        const std::vector<std::string> args(argv + 2, argv + argc);
+        try { return run_gpu_sweep(args); }
+        catch (const std::exception& e) { cerr << "GPU_SWEEP failed: " << e.what() << "\n"; return 2; }
+    }
     else if (algo == "A8") {
         int tail   = (argc > 2) ? stoi(argv[2]) : 6;
         int resize = (argc > 3) ? stoi(argv[3]) : 1;
@@ -149,7 +156,7 @@ int main(int argc, char** argv) {
     }
 #else
     else if (algo == "A6" || algo == "A7" || algo == "A8" ||
-             algo == "PCIE_BENCH" || algo == "BLUR_CHECK" || algo == "GRAY_CHECK" || algo == "GPU_STREAM_BENCH" || algo == "FRONT_CHECK") {
+             algo == "PCIE_BENCH" || algo == "BLUR_CHECK" || algo == "GRAY_CHECK" || algo == "GPU_STREAM_BENCH" || algo == "FRONT_CHECK" || algo == "GPU_SWEEP") {
         cerr << "Error: " << algo << " needs CUDA, but this build has no CUDA support.\n";
         return -1;
     }

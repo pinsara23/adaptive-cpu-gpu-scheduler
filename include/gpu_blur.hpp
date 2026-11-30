@@ -123,3 +123,7 @@ void run_pcie_bench();
 // Stage 5c (option C): GPU-only stream scaling. One host thread, frames round-robin
 // over S = 1, 2, 4, ... max_streams streams, no CPU stages.
 void run_gpu_stream_bench(int frames, int max_streams);
+
+// Free and total device memory (cudaMemGetInfo), for .cpp code that must not include
+// CUDA headers. The first call also creates the CUDA context.
+void gpu_mem_info(size_t& free_bytes, size_t& total_bytes);

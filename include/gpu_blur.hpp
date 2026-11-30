@@ -1,8 +1,29 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <string>
 
 #include "gpu_mode.hpp"
+
+// Thread-block shape used by every kernel of one GpuBlur5 (A9 pre-study parameter).
+// Default 32x8 = the Stage 5 value.
+struct BlockShape {
+    int x = 32;
+    int y = 8;
+};
+
+// Parses "<x>x<y>" (e.g. "32x8"). Checks syntax and the CUDA limit x*y <= 1024; the
+// height-dependent grid limit is checked by GpuBlur5::set_block.
+inline bool parse_block_shape(const std::string& s, BlockShape& out) {
+    int x = 0, y = 0;
+    char sep = 0, extra = 0;
+    if (std::sscanf(s.c_str(), "%d%c%d%c", &x, &sep, &y, &extra) != 3) return false;
+    if (sep != 'x' && sep != 'X') return false;
+    if (x < 1 || y < 1 || static_cast<long long>(x) * y > 1024) return false;
+    out = {x, y};
+    return true;
+}
 
 // Opaque CUDA handle types (identical to cudaStream_t / cudaEvent_t). Declared here
 // so .cpp files compiled by g++ can use this header without including cuda_runtime.h.
@@ -54,6 +75,12 @@ public:
     size_t out_bytes() const { return out_bytes_; }    // host output bytes (W*H when gray)
     GpuMode mode() const { return mode_; }
 
+    // Thread-block shape for all kernels. Results do not depend on it (one thread per
+    // output pixel, no shared memory); only speed may. Used by the next enqueue();
+    // already launched kernels keep their shape. Throws std::invalid_argument if invalid.
+    void set_block(BlockShape b);
+    BlockShape block() const { return block_; }
+
     // Check helper (Front mode only): synchronously copy the GPU's resized BGR frame
     // (width*height*3 bytes) to `host`. Call after wait()/run_sync().
     void download_resized(uint8_t* host);
@@ -73,6 +100,7 @@ private:
     int width_, height_, channels_;
     GpuMode mode_;
     int src_width_, src_height_;
+    BlockShape block_{};
     size_t bytes_;       // working frame bytes (width*height*channels): d_in_, d_tmp_
     size_t in_bytes_;    // host input bytes
     size_t out_bytes_;   // host output bytes

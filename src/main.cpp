@@ -136,17 +136,16 @@ int main(int argc, char** argv) {
         catch (const std::exception& e) { cerr << e.what() << "\n"; return 2; }
         return 0;
     }
-    else if (algo == "BLUR_CHECK") {
+    else if (algo == "BLUR_CHECK" || algo == "GRAY_CHECK" || algo == "FRONT_CHECK") {
         int tolerance = (argc > 2) ? stoi(argv[2]) : 0;
-        return run_gpu_blur_check(input_path, tolerance);
-    }
-    else if (algo == "GRAY_CHECK") {
-        int tolerance = (argc > 2) ? stoi(argv[2]) : 0;
-        return run_gpu_gray_check(input_path, tolerance);
-    }
-    else if (algo == "FRONT_CHECK") {
-        int tolerance = (argc > 2) ? stoi(argv[2]) : 0;
-        return run_gpu_front_check(input_path, tolerance);
+        BlockShape block;                                   // default 32x8
+        if (argc > 3 && !parse_block_shape(argv[3], block)) {
+            cerr << "Error: block shape must be <x>x<y> with x*y <= 1024 (e.g. 32x8)\n";
+            return -1;
+        }
+        if (algo == "BLUR_CHECK") return run_gpu_blur_check(input_path, tolerance, block);
+        if (algo == "GRAY_CHECK") return run_gpu_gray_check(input_path, tolerance, block);
+        return run_gpu_front_check(input_path, tolerance, block);
     }
 #else
     else if (algo == "A6" || algo == "A7" || algo == "A8" ||
@@ -161,7 +160,8 @@ int main(int argc, char** argv) {
         return 0;
     }
     else {
-        cerr << "Error: Unknown algorithm identifier (use --gpu=blur, --gpu=blurgray or --gpu=front)'" << algo << "'\n";
+        cerr << "Error: unknown GPU mode '" << algo.substr(6)
+                     << "' (use --gpu=blur, --gpu=blurgray or --gpu=front)\n";
         cerr << "Usage: ./video_pipeline [A0..A8 [--gpu=blur|blurgray]|front|CUDA_INFO|TOPO|PCIE_BENCH|BLUR_CHECK [tol]|GRAY_CHECK [tol]|FRONT_CHECK [tol]] [--no-encode]\n";
         return -1;
     }

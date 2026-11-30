@@ -215,6 +215,14 @@ GpuBlur5::GpuBlur5(int width, int height, int channels, bool own_host_buffers, G
 
 GpuBlur5::~GpuBlur5() { release(); }
 
+void GpuBlur5::set_block(BlockShape b) {
+    if (b.x < 1 || b.y < 1 || static_cast<long long>(b.x) * b.y > 1024)
+        throw std::invalid_argument("GpuBlur5::set_block: need x, y >= 1 and x*y <= 1024");
+    if ((height_ + b.y - 1) / b.y > 65535)   // gridDim.y limit
+        throw std::invalid_argument("GpuBlur5::set_block: grid.y would exceed 65535");
+    block_ = b;
+}
+
 void GpuBlur5::release() noexcept {
     for (auto& e : ev_) { if (e) CUDA_WARN(cudaEventDestroy(e)); e = nullptr; }
     if (stream_) CUDA_WARN(cudaStreamDestroy(stream_));
@@ -233,7 +241,7 @@ void GpuBlur5::release() noexcept {
 
 void GpuBlur5::enqueue(const uint8_t* h_in, uint8_t* h_out) {
     if (!h_in || !h_out) throw std::invalid_argument("GpuBlur5::enqueue: null host buffer");
-    const dim3 block(32, 8);   // 32 threads along x = one warp per row segment (coalesced)
+    const dim3 block(static_cast<unsigned>(block_.x), static_cast<unsigned>(block_.y));
     const dim3 grid((width_ + block.x - 1) / block.x, (height_ + block.y - 1) / block.y);
 
     CUDA_CHECK(cudaEventRecord(ev_[0], stream_));

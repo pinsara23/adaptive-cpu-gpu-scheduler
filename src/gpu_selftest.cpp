@@ -71,7 +71,7 @@ int out_type_for(GpuMode mode, int in_channels) {
 }
 
 // Odd sizes exercise border mirroring and partial thread blocks, which 1280x720 hides.
-bool synthetic_tests(int tolerance, GpuMode mode) {
+bool synthetic_tests(int tolerance, GpuMode mode, BlockShape block) {
     const cv::Size sizes[] = {{37, 23}, {61, 17}, {1280, 720}};
     const int channel_counts[] = {1, 3};
     cv::RNG rng(12345);                      // fixed seed: reproducible
@@ -80,6 +80,7 @@ bool synthetic_tests(int tolerance, GpuMode mode) {
         for (int ch : channel_counts) {
             if (mode == GpuMode::BlurGray && ch != 3) continue;   // gray needs BGR input
             GpuBlur5 g(sz.width, sz.height, ch, true, mode);
+            g.set_block(block);
             cv::Mat in(sz, CV_MAKETYPE(CV_8U, ch), g.host_in());  // header over pinned memory
             rng.fill(in, cv::RNG::UNIFORM, 0, 256);
             g.run_sync();
@@ -97,11 +98,12 @@ bool synthetic_tests(int tolerance, GpuMode mode) {
     return ok;
 }
 
-int run_check(const std::string& input_path, int tolerance, GpuMode mode, const char* tag) {
+int run_check(const std::string& input_path, int tolerance, GpuMode mode, BlockShape block, const char* tag) {
     try {
-        std::printf("GPU %s check (pass rule: max abs diff <= %d)\n", mode_name(mode), tolerance);
+        std::printf("GPU %s check (pass rule: max abs diff <= %d, block %dx%d)\n",
+                    mode_name(mode), tolerance, block.x, block.y);
         std::printf("[1] Synthetic random images\n");
-        const bool synth_ok = synthetic_tests(tolerance, mode);
+        const bool synth_ok = synthetic_tests(tolerance, mode, block);
 
         const int W = config::TARGET_WIDTH, H = config::TARGET_HEIGHT;
         std::printf("[2] Video frames: %s, resized to %dx%d (BGR in, %s out)\n", input_path.c_str(),
@@ -113,6 +115,7 @@ int run_check(const std::string& input_path, int tolerance, GpuMode mode, const 
         }
 
         GpuBlur5 g(W, H, 3, true, mode);
+        g.set_block(block);
         cv::Mat staged(H, W, CV_8UC3, g.host_in());                  // pinned input, wrapped
         cv::Mat gpu_out(H, W, out_type_for(mode, 3), g.host_out());  // pinned output, wrapped
 
@@ -180,7 +183,7 @@ int run_check(const std::string& input_path, int tolerance, GpuMode mode, const 
 
 // Front mode: synthetic random images, several decoded/working size pairs (incl. odd sizes
 // and a downscale). Each case checks the resize stage and the final gray separately.
-bool front_synthetic(int tolerance) {
+bool front_synthetic(int tolerance, BlockShape block) {
     struct Case { cv::Size src, dst; };
     const Case cases[] = {{{768, 432}, {1280, 720}}, {{37, 23}, {61, 41}},
                           {{100, 60}, {161, 97}},    {{1280, 720}, {768, 432}}};
@@ -188,6 +191,7 @@ bool front_synthetic(int tolerance) {
     bool ok = true;
     for (const Case& cs : cases) {
         GpuBlur5 g(cs.dst.width, cs.dst.height, 3, true, GpuMode::Front, cs.src.width, cs.src.height);
+        g.set_block(block);
         cv::Mat in(cs.src, CV_8UC3, g.host_in());   // header over pinned memory
         rng.fill(in, cv::RNG::UNIFORM, 0, 256);
         g.run_sync();
@@ -216,20 +220,21 @@ bool front_synthetic(int tolerance) {
 
 }  // namespace
 
-int run_gpu_blur_check(const std::string& input_path, int tolerance) {
-    return run_check(input_path, tolerance, GpuMode::Blur, "BLUR_CHECK");
+int run_gpu_blur_check(const std::string& input_path, int tolerance, BlockShape block) {
+    return run_check(input_path, tolerance, GpuMode::Blur, block, "BLUR_CHECK");
 }
 
-int run_gpu_gray_check(const std::string& input_path, int tolerance) {
-    return run_check(input_path, tolerance, GpuMode::BlurGray, "GRAY_CHECK");
+int run_gpu_gray_check(const std::string& input_path, int tolerance, BlockShape block) {
+    return run_check(input_path, tolerance, GpuMode::BlurGray, block, "GRAY_CHECK");
 }
 
-int run_gpu_front_check(const std::string& input_path, int tolerance) {
+int run_gpu_front_check(const std::string& input_path, int tolerance, BlockShape block) {
     try {
         std::printf("GPU front check: resize -> blur -> gray on the GPU "
-                    "(pass rule: max abs diff <= %d for resize and final)\n", tolerance);
+                    "(pass rule: max abs diff <= %d for resize and final, block %dx%d)\n",
+                    tolerance, block.x, block.y);
         std::printf("[1] Synthetic random images (BGR in)\n");
-        const bool synth_ok = front_synthetic(tolerance);
+        const bool synth_ok = front_synthetic(tolerance, block);
 
         const int W = config::TARGET_WIDTH, H = config::TARGET_HEIGHT;
         cv::VideoCapture cap(input_path);
@@ -243,6 +248,7 @@ int run_gpu_front_check(const std::string& input_path, int tolerance) {
                     src.width, src.height, W, H);
 
         GpuBlur5 g(W, H, 3, true, GpuMode::Front, src.width, src.height);
+        g.set_block(block);
         cv::Mat gpu_gray(H, W, CV_8UC1, g.host_out());
         cv::Mat gpu_resized(H, W, CV_8UC3);
 

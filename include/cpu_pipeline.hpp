@@ -7,8 +7,8 @@
 #include "trace_manager.hpp"
 #include "gpu_mode.hpp"
 
-// Runs Gray -> CLAHE -> Sobel -> Sharpen on an already-blurred BGR frame (CPU).
-// Emits the same start/end trace events as the original inline code.
+// Runs the whole CPU chain on a decoded frame: resize -> blur -> gray -> CLAHE -> Sobel ->
+// sharpen. Emits one start/end trace event pair per stage.
 // `resource` labels the executing worker in the trace (e.g. "CPU_W2").
 cv::Mat process_frame_cpu(const cv::Mat& input,
                           int frame_id,
@@ -32,6 +32,14 @@ cv::Mat process_tail_gray_cpu(const cv::Mat& gray,
                               int frame_id,
                               TraceManager& tracer,
                               const std::string& resource);
+
+// Runs Sobel -> Sharpen on a CLAHE-enhanced GRAY frame (CV_8UC1).
+// CPU tail of GPU modes that run CLAHE on the GPU, and the last part of
+// process_tail_gray_cpu, so these two stages are the same code in every algorithm.
+cv::Mat process_tail_after_clahe_cpu(const cv::Mat& clahe,
+                                     int frame_id,
+                                     TraceManager& tracer,
+                                     const std::string& resource);
 
 // CPU tail after a GPU stage: Blur returns BGR (gray conversion still on the CPU),
 // BlurGray returns gray (tail starts at CLAHE).

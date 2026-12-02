@@ -21,15 +21,11 @@ void stage_gpu_input(const cv::Mat& decoded, GpuMode mode, uint8_t* pinned_in, s
     }
 }
 
-cv::Mat process_tail_gray_cpu(const cv::Mat& gray,
-                              int frame_id,
-                              TraceManager& tracer,
-                              const std::string& resource) {
-    CV_Assert(gray.type() == CV_8UC1);
-
-    tracer.recordEvent(frame_id, "clahe", "start", resource);
-    cv::Mat clahe = filters::apply_clahe(gray);
-    tracer.recordEvent(frame_id, "clahe", "end", resource);
+cv::Mat process_tail_after_clahe_cpu(const cv::Mat& clahe,
+                                     int frame_id,
+                                     TraceManager& tracer,
+                                     const std::string& resource) {
+    CV_Assert(clahe.type() == CV_8UC1);
 
     tracer.recordEvent(frame_id, "sobel", "start", resource);
     cv::Mat sobel = filters::apply_sobel(clahe);
@@ -40,6 +36,19 @@ cv::Mat process_tail_gray_cpu(const cv::Mat& gray,
     tracer.recordEvent(frame_id, "sharpen", "end", resource);
 
     return sharp;
+}
+
+cv::Mat process_tail_gray_cpu(const cv::Mat& gray,
+                              int frame_id,
+                              TraceManager& tracer,
+                              const std::string& resource) {
+    CV_Assert(gray.type() == CV_8UC1);
+
+    tracer.recordEvent(frame_id, "clahe", "start", resource);
+    cv::Mat clahe = filters::apply_clahe(gray);
+    tracer.recordEvent(frame_id, "clahe", "end", resource);
+
+    return process_tail_after_clahe_cpu(clahe, frame_id, tracer, resource);
 }
 
 cv::Mat process_tail_cpu(const cv::Mat& blurred,

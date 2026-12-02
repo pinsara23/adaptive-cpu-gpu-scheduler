@@ -39,7 +39,8 @@ int main(int argc, char** argv) {
         if (a == "--no-encode") config::no_encode = true;
         else if (a.rfind("--gpu=", 0) == 0) {
             if (!parse_gpu_mode(a.substr(6), config::gpu_mode)) {
-                cerr << "Error: unknown GPU mode '" << a.substr(6) << "' (use --gpu=blur or --gpu=blurgray)\n";
+                cerr << "Error: unknown GPU mode '" << a.substr(6) << "' (use one of: "
+                     << gpu_mode_choices() << ")\n";
                 return -1;
             }
         }

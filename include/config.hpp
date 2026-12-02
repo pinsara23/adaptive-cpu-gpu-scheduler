@@ -6,6 +6,11 @@ namespace config {
     constexpr int TARGET_WIDTH  = 1280;
     constexpr int TARGET_HEIGHT = 720;
 
+    // CLAHE parameters, shared by filters::apply_clahe (CPU) and GpuMode::Clahe (GPU),
+    // so the two can never drift apart.
+    constexpr double CLAHE_CLIP_LIMIT = 2.0;
+    constexpr int    CLAHE_TILES      = 8;   // CLAHE_TILES x CLAHE_TILES tile grid
+
     // A8 (Stage 6): GPU streams of the GPU stage thread (Finding 18: S=2 suffices for
     // blur-only work) and spare pinned pairs beyond R + S + T (override: HPC_A8_SLACK).
     constexpr int A8_GPU_STREAMS = 2;

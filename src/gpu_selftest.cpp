@@ -218,6 +218,100 @@ bool front_synthetic(int tolerance, BlockShape block) {
     return ok;
 }
 
+// ---- Clahe mode (step 4a) ------------------------------------------------------------
+
+// CLAHE is data-dependent (histogram clipping), so the synthetic test varies the content:
+// uniform noise (smoothed by the blur, many full bins), constant (one bin: maximum clipping
+// and a non-zero residual), dark low-contrast noise (CCTV-like), binary 0/255.
+enum class Content { Uniform, Constant, Dark, Binary };
+const char* content_name(Content c) {
+    switch (c) {
+        case Content::Uniform:  return "uniform";
+        case Content::Constant: return "constant";
+        case Content::Dark:     return "dark";
+        case Content::Binary:   return "binary";
+    }
+    return "?";
+}
+
+// Fills `bgr` (a header over pinned memory) in place; the buffer is never reallocated.
+void fill_content(cv::Mat& bgr, Content c, cv::RNG& rng) {
+    uint8_t* const data = bgr.data;
+    cv::Mat tmp(bgr.size(), bgr.type());
+    switch (c) {
+        case Content::Uniform:  rng.fill(tmp, cv::RNG::UNIFORM, 0, 256); break;
+        case Content::Constant: tmp.setTo(cv::Scalar(77, 77, 77)); break;
+        case Content::Dark: {
+            cv::Mat f(bgr.size(), CV_32FC3);
+            rng.fill(f, cv::RNG::NORMAL, 30, 6);
+            f.convertTo(tmp, CV_8U);
+            break;
+        }
+        case Content::Binary:
+            rng.fill(tmp, cv::RNG::UNIFORM, 0, 2);
+            tmp *= 255;
+            break;
+    }
+    tmp.copyTo(bgr);
+    CV_Assert(bgr.data == data);
+}
+
+// The three comparisons of one frame (see run_gpu_clahe_check).
+struct ClaheDiffs { DiffStats front, chain, iso; };
+
+ClaheDiffs clahe_compare(const cv::Mat& cpu_gray, const cv::Mat& gpu_gray, const cv::Mat& gpu_clahe,
+                         const cv::Mat& cpu_clahe) {
+    ClaheDiffs d;
+    d.front.add(cpu_gray, gpu_gray);
+    d.chain.add(cpu_clahe, gpu_clahe);
+    d.iso.add(filters::apply_clahe(gpu_gray), gpu_clahe);
+    return d;
+}
+
+bool clahe_failed(const ClaheDiffs& d, int tolerance) {
+    return d.front.max_abs > tolerance || d.chain.max_abs > tolerance || d.iso.max_abs > tolerance;
+}
+
+bool clahe_synthetic(int tolerance, BlockShape block) {
+    struct Case { cv::Size src, dst; };
+    // dst sizes must be divisible by the 8x8 tile grid; 37x23 -> 64x48 gives 8x6 tiles,
+    // 100x60 -> 160x96 gives 20x12 tiles; the last case is 1080p from a 0.6x decode.
+    const Case cases[] = {{{768, 432}, {1280, 720}},  {{37, 23}, {64, 48}},
+                          {{100, 60}, {160, 96}},     {{1280, 720}, {768, 432}},
+                          {{1152, 648}, {1920, 1080}}};
+    const Content contents[] = {Content::Uniform, Content::Constant, Content::Dark, Content::Binary};
+    cv::RNG rng(12345);
+    bool ok = true;
+    for (const Case& cs : cases) {
+        GpuBlur5 g(cs.dst.width, cs.dst.height, 3, true, GpuMode::Clahe, cs.src.width, cs.src.height);
+        g.set_block(block);
+        cv::Mat in(cs.src, CV_8UC3, g.host_in());              // header over pinned memory
+        cv::Mat gpu_clahe(cs.dst, CV_8UC1, g.host_out());
+        cv::Mat gpu_gray(cs.dst, CV_8UC1);
+        for (Content c : contents) {
+            fill_content(in, c, rng);
+            g.run_sync();
+            g.download_gray(gpu_gray.data);
+            const cv::Mat cpu_gray =
+                filters::apply_gray(filters::apply_blur(filters::resize_frame(in, cs.dst.width, cs.dst.height)));
+            const cv::Mat cpu_clahe = filters::apply_clahe(cpu_gray);
+            const ClaheDiffs d = clahe_compare(cpu_gray, gpu_gray, gpu_clahe, cpu_clahe);
+            const bool pass = !clahe_failed(d, tolerance);
+            std::printf("  synthetic %4dx%-4d -> %4dx%-4d %-8s front max=%d  clahe max=%d diff=%lld/%lld"
+                        "  isolated max=%d  %s\n",
+                        cs.src.width, cs.src.height, cs.dst.width, cs.dst.height, content_name(c),
+                        d.front.max_abs, d.chain.max_abs, d.chain.differing, d.chain.elements,
+                        d.iso.max_abs, pass ? "ok" : "FAIL");
+            if (!pass) {
+                if (d.front.max_abs > tolerance) print_first_diffs(cpu_gray, gpu_gray, 5);
+                else                             print_first_diffs(cpu_clahe, gpu_clahe, 5);
+                ok = false;
+            }
+        }
+    }
+    return ok;
+}
+
 }  // namespace
 
 int run_gpu_blur_check(const std::string& input_path, int tolerance, BlockShape block) {
@@ -312,6 +406,100 @@ int run_gpu_front_check(const std::string& input_path, int tolerance, BlockShape
         return ok ? 0 : 1;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "FRONT_CHECK error: %s\n", e.what());
+        return 2;
+    }
+}
+
+int run_gpu_clahe_check(const std::string& input_path, int tolerance, BlockShape block) {
+    try {
+        std::printf("GPU clahe check: resize -> blur -> gray -> CLAHE (clip %.1f, %dx%d tiles) on the GPU\n"
+                    "(pass rule: max abs diff <= %d for front, clahe and isolated clahe, block %dx%d;"
+                    " the CLAHE LUT kernel always uses 256-thread blocks)\n",
+                    config::CLAHE_CLIP_LIMIT, config::CLAHE_TILES, config::CLAHE_TILES, tolerance,
+                    block.x, block.y);
+        std::printf("[1] Synthetic images (BGR in; 4 contents per size)\n");
+        const bool synth_ok = clahe_synthetic(tolerance, block);
+
+        const int W = config::TARGET_WIDTH, H = config::TARGET_HEIGHT;
+        cv::VideoCapture cap(input_path);
+        cv::Mat frame;
+        if (!cap.isOpened() || !cap.read(frame) || frame.empty()) {
+            std::fprintf(stderr, "Error: cannot read %s\n", input_path.c_str());
+            return 2;
+        }
+        const cv::Size src = frame.size();
+        std::printf("[2] Video frames: %s, %dx%d decoded -> %dx%d on the GPU\n", input_path.c_str(),
+                    src.width, src.height, W, H);
+
+        GpuBlur5 g(W, H, 3, true, GpuMode::Clahe, src.width, src.height);
+        g.set_block(block);
+        cv::Mat gpu_clahe(H, W, CV_8UC1, g.host_out());
+        cv::Mat gpu_gray(H, W, CV_8UC1);
+
+        DiffStats tf, tc, ti;
+        std::vector<double> cpu_front_ms, cpu_clahe_ms, h2d_ms, rs_ms, kern_ms, clahe_ms, d2h_ms, wall_ms;
+        int frames = 0, failing_frames = 0;
+        do {
+            CV_Assert(frame.type() == CV_8UC3 && frame.size() == src && frame.isContinuous());
+            std::memcpy(g.host_in(), frame.data, g.in_bytes());   // decoded frame -> pinned input
+
+            const auto c0 = std::chrono::steady_clock::now();
+            const cv::Mat cpu_gray = filters::apply_gray(filters::apply_blur(filters::resize_frame(frame, W, H)));
+            const auto c1 = std::chrono::steady_clock::now();
+            const cv::Mat cpu_clahe = filters::apply_clahe(cpu_gray);
+            const auto c2 = std::chrono::steady_clock::now();
+            const GpuBlurTimings t = g.run_sync();
+            g.download_gray(gpu_gray.data);   // check only; not part of the timings
+
+            const ClaheDiffs d = clahe_compare(cpu_gray, gpu_gray, gpu_clahe, cpu_clahe);
+            if (clahe_failed(d, tolerance)) {
+                if (failing_frames == 0) {
+                    std::printf("  first failing frame: %d (front max=%d, clahe max=%d, isolated max=%d)\n",
+                                frames, d.front.max_abs, d.chain.max_abs, d.iso.max_abs);
+                    if (d.front.max_abs > tolerance) print_first_diffs(cpu_gray, gpu_gray, 5);
+                    else                             print_first_diffs(cpu_clahe, gpu_clahe, 5);
+                }
+                ++failing_frames;
+            }
+            tf.merge(d.front);
+            tc.merge(d.chain);
+            ti.merge(d.iso);
+            cpu_front_ms.push_back(std::chrono::duration<double, std::milli>(c1 - c0).count());
+            cpu_clahe_ms.push_back(std::chrono::duration<double, std::milli>(c2 - c1).count());
+            h2d_ms.push_back(t.h2d_ms);     rs_ms.push_back(t.resize_ms);
+            kern_ms.push_back(t.kernel_ms); clahe_ms.push_back(t.clahe_ms);
+            d2h_ms.push_back(t.d2h_ms);     wall_ms.push_back(t.wall_ms);
+            ++frames;
+        } while (cap.read(frame) && !frame.empty());
+
+        auto stats = [](const char* name, const DiffStats& d) {
+            std::printf("  %-9s max abs diff %d, differing %lld / %lld (%.6f%%), mean abs %.6f\n",
+                        name, d.max_abs, d.differing, d.elements,
+                        d.elements ? 100.0 * d.differing / d.elements : 0.0,
+                        d.elements ? d.sum_abs / d.elements : 0.0);
+        };
+        const bool video_ok = frames > 0 && failing_frames == 0;
+        std::printf("  frames compared:      %d (container says %d)\n", frames,
+                    static_cast<int>(cap.get(cv::CAP_PROP_FRAME_COUNT)));
+        stats("front:", tf);
+        stats("clahe:", tc);
+        stats("isolated:", ti);
+        std::printf("  failing frames:       %d\n", failing_frames);
+        std::printf("[3] Per-frame medians (GPU parts = CUDA events; GPU wall = host clock)\n");
+        std::printf("  CPU resize+blur+gray: %.3f ms (1 thread)\n", median(cpu_front_ms));
+        std::printf("  CPU CLAHE:            %.3f ms (1 thread)\n", median(cpu_clahe_ms));
+        std::printf("  GPU H2D:              %.3f ms\n", median(h2d_ms));
+        std::printf("  GPU resize kernel:    %.3f ms\n", median(rs_ms));
+        std::printf("  GPU blur+gray kernels:%.3f ms\n", median(kern_ms));
+        std::printf("  GPU CLAHE kernels:    %.3f ms (LUT + interpolation)\n", median(clahe_ms));
+        std::printf("  GPU D2H:              %.3f ms\n", median(d2h_ms));
+        std::printf("  GPU wall total:       %.3f ms\n", median(wall_ms));
+
+        const bool ok = synth_ok && video_ok;
+        std::printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 1;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "CLAHE_CHECK error: %s\n", e.what());
         return 2;
     }
 }

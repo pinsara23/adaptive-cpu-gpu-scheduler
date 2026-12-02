@@ -30,12 +30,17 @@ inline bool parse_block_shape(const std::string& s, BlockShape& out) {
 struct CUstream_st;
 struct CUevent_st;
 
+// Clahe mode: per output column (or row) {first tile offset, second tile offset, weight of
+// the second tile, weight of the first tile}. Defined in gpu_blur.cu.
+struct ClaheAxis;
+
 struct GpuBlurTimings {
     float  h2d_ms;    // CUDA events: host -> device copy
     float  resize_ms; // CUDA events: resize kernel (Front mode; 0 otherwise)
     float  kernel_ms; // CUDA events: both blur passes
     float  d2h_ms;    // CUDA events: device -> host copy
     double wall_ms;   // host clock around run_sync (0 when using enqueue/wait)
+    float  clahe_ms;  // CUDA events: CLAHE LUT + interpolation kernels (Clahe mode; 0 otherwise)
 };
 
 // Page-locked (pinned) host memory, owned. Needed for truly asynchronous copies.
@@ -59,8 +64,9 @@ private:
 // host buffers (own_host_buffers=false: callers pass their own pinned host pointers).
 class GpuBlur5 {
 public:
-    // Front mode: src_width x src_height is the decoded frame size (h_in), width x height the
-    // working size the GPU resizes to. Other modes ignore src_* (input = working size).
+    // Front/Clahe mode: src_width x src_height is the decoded frame size (h_in), width x height
+    // the working size the GPU resizes to. Other modes ignore src_* (input = working size).
+    // Clahe mode needs width and height divisible by config::CLAHE_TILES (no CLAHE padding).
     GpuBlur5(int width, int height, int channels, bool own_host_buffers = true,
              GpuMode mode = GpuMode::Blur, int src_width = 0, int src_height = 0);
     ~GpuBlur5();
@@ -75,15 +81,20 @@ public:
     size_t out_bytes() const { return out_bytes_; }    // host output bytes (W*H when gray)
     GpuMode mode() const { return mode_; }
 
-    // Thread-block shape for all kernels. Results do not depend on it (one thread per
-    // output pixel, no shared memory); only speed may. Used by the next enqueue();
-    // already launched kernels keep their shape. Throws std::invalid_argument if invalid.
+    // Thread-block shape for all one-thread-per-pixel kernels. Results do not depend on it;
+    // only speed may. Exception: the CLAHE LUT kernel always uses one 256-thread block per
+    // tile (shared-memory histogram). Used by the next enqueue(); already launched kernels
+    // keep their shape. Throws std::invalid_argument if invalid.
     void set_block(BlockShape b);
     BlockShape block() const { return block_; }
 
-    // Check helper (Front mode only): synchronously copy the GPU's resized BGR frame
+    // Check helper (Front/Clahe mode): synchronously copy the GPU's resized BGR frame
     // (width*height*3 bytes) to `host`. Call after wait()/run_sync().
     void download_resized(uint8_t* host);
+
+    // Check helper (Clahe mode only): synchronously copy the gray frame BEFORE CLAHE
+    // (width*height bytes) to `host`. Call after wait()/run_sync().
+    void download_gray(uint8_t* host);
 
     // Synchronous: copy in, blur, copy out, wait. Throws std::runtime_error on error.
     GpuBlurTimings run_sync();                                  // own host buffers
@@ -111,9 +122,16 @@ private:
     int*      d_ytab_ = nullptr;  // Front: per output row    {sy0, sy1, b0, b1}
     uint8_t*  d_in_  = nullptr;   // working-size BGR (Front: the resized frame)
     uint16_t* d_tmp_ = nullptr;   // horizontal-pass result, exact (max 16*255)
-    uint8_t*  d_out_ = nullptr;
+    uint8_t*  d_out_ = nullptr;   // blur output (BGR or gray); in Clahe mode the CLAHE input
+    uint8_t*  d_clahe_ = nullptr; // Clahe: CLAHE output (W*H), copied to the host
+    uint8_t*  d_lut_   = nullptr; // Clahe: one 256-entry LUT per tile
+    ClaheAxis* d_cx_   = nullptr; // Clahe: per column tile offsets and weights
+    ClaheAxis* d_cy_   = nullptr; // Clahe: per row tile offsets and weights
+    int   clahe_clip_  = 0;       // Clahe: integer clip limit per histogram bin
+    float clahe_scale_ = 0.f;     // Clahe: 255 / tile area (float, as OpenCV)
     CUstream_st* stream_ = nullptr;
-    CUevent_st*  ev_[5]  = {nullptr, nullptr, nullptr, nullptr, nullptr};
+    // ev_: 0 start, 1 after H2D, 2 after resize, 3 after blur(+gray), 4 after CLAHE, 5 after D2H
+    CUevent_st*  ev_[6]  = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
     void release() noexcept;
 };
 

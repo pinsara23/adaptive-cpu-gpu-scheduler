@@ -12,6 +12,21 @@
 #include <vector>
 #include <cmath>
 
+// The CLAHE weight tables below are built on the host and must use separately rounded float
+// operations, exactly as OpenCV does (Finding 38). Host FMA instructions (e.g. -march=native)
+// would let the compiler fuse x * inv - 0.5f; CLAHE_CHECK would then fail.
+#if !defined(__CUDA_ARCH__) && defined(__FMA__)
+#warning "host FMA is enabled: CLAHE tables may differ from OpenCV (build without -march=native)"
+#endif
+
+// Defined here (declared in gpu_blur.hpp). 16-byte aligned: one vector load per lookup.
+struct ClaheAxis {
+    alignas(16) int i1;   // offset of the first tile's LUT  (column: tx1*256, row: ty1*tiles*256)
+    int   i2;             // offset of the second tile's LUT (clamped at the image edge)
+    float w;              // weight of the second tile (fraction, OpenCV xa / ya)
+    float w1;             // weight of the first tile (1 - w, OpenCV xa1 / ya1)
+};
+
 
 // ------------------------------------------------------------------ kernels
 
@@ -132,7 +147,117 @@ __global__ void resize_linear_8u3(const uint8_t* __restrict__ src, int src_w,
     }
 }
 
+// ---- CLAHE (step 4a), equal to cv::createCLAHE(2.0, 8x8)->apply on this OpenCV 4.6 build
+// (tools/tail_probe.cpp: 0 differences on 377 frames and synthetic content; Finding 38).
+
+constexpr int kClaheBins = 256;   // 8-bit histogram; also the LUT kernel's block size
+
+// Kernel 1: one block per tile, one thread per histogram bin (blockDim.x must be 256).
+// Histogram (shared-memory atomics; order-independent integer counts) -> clip at `clip` ->
+// spread the clipped excess: `batch` to every bin, the `residual` one count each to bins
+// 0, step, 2*step, ... (OpenCV's loop, written per bin) -> inclusive prefix sum ->
+// LUT = round-half-even(float(sum) * lut_scale) with explicit _rn intrinsics (no FMA).
+__global__ void clahe_lut(const uint8_t* __restrict__ gray, int width, int tiles_x,
+                          int tile_w, int tile_h, int clip, float lut_scale,
+                          uint8_t* __restrict__ lut) {
+    __shared__ int hist[kClaheBins];
+    __shared__ int clipped;
+    const int bin = threadIdx.x;
+    const int tile = blockIdx.x;
+    const int tx = tile % tiles_x, ty = tile / tiles_x;
+
+    hist[bin] = 0;
+    if (bin == 0) clipped = 0;
+    __syncthreads();
+
+    // Histogram: the block walks the tile's pixels row-major (consecutive threads read
+    // consecutive bytes of a row).
+    const uint8_t* base = gray + static_cast<size_t>(ty) * tile_h * width
+                               + static_cast<size_t>(tx) * tile_w;
+    const int area = tile_w * tile_h;
+    for (int i = bin; i < area; i += kClaheBins) {
+        const int y = i / tile_w, x = i - y * tile_w;
+        atomicAdd(&hist[base[static_cast<size_t>(y) * width + x]], 1);
+    }
+    __syncthreads();
+
+    // Clip and count the excess.
+    int h = hist[bin];
+    if (h > clip) {
+        atomicAdd(&clipped, h - clip);
+        h = clip;
+    }
+    __syncthreads();
+
+    // Redistribute (every thread computes the same batch/residual/step).
+    const int total = clipped;
+    const int batch = total / kClaheBins;
+    const int residual = total - batch * kClaheBins;
+    h += batch;
+    if (residual > 0) {
+        const int step = max(kClaheBins / residual, 1);
+        if (bin % step == 0 && bin / step < residual) ++h;
+    }
+
+    // Inclusive prefix sum over the 256 bins (Hillis-Steele: 8 rounds).
+    hist[bin] = h;
+    __syncthreads();
+    for (int off = 1; off < kClaheBins; off <<= 1) {
+        const int add = bin >= off ? hist[bin - off] : 0;
+        __syncthreads();              // everyone has read before anyone writes
+        hist[bin] += add;
+        __syncthreads();
+    }
+
+    const int v = __float2int_rn(__fmul_rn(__int2float_rn(hist[bin]), lut_scale));
+    lut[tile * kClaheBins + bin] = static_cast<uint8_t>(min(max(v, 0), 255));
+}
+
+// Kernel 2: one thread per pixel. Bilinear blend of the 4 neighbouring tiles' LUT values
+// in OpenCV's operation order: (L11*xa1 + L12*xa)*ya1 + (L21*xa1 + L22*xa)*ya.
+// Every multiply and add is a separate round-to-nearest float operation (__fmul_rn /
+// __fadd_rn are never contracted into FMA); with FMA ~37k values per run differ by 1.
+__global__ void clahe_interp(const uint8_t* __restrict__ gray, uint8_t* __restrict__ dst,
+                             int width, int height, const uint8_t* __restrict__ lut,
+                             const ClaheAxis* __restrict__ cx_tab,
+                             const ClaheAxis* __restrict__ cy_tab) {
+    const int x = blockIdx.x * blockDim.x + threadIdx.x;
+    const int y = blockIdx.y * blockDim.y + threadIdx.y;
+    if (x >= width || y >= height) return;
+
+    const size_t i = static_cast<size_t>(y) * width + x;
+    const int v = gray[i];
+    const ClaheAxis cx = cx_tab[x];
+    const ClaheAxis cy = cy_tab[y];
+    const float l11 = lut[cy.i1 + cx.i1 + v], l12 = lut[cy.i1 + cx.i2 + v];   // exact
+    const float l21 = lut[cy.i2 + cx.i1 + v], l22 = lut[cy.i2 + cx.i2 + v];
+
+    const float top = __fadd_rn(__fmul_rn(l11, cx.w1), __fmul_rn(l12, cx.w));
+    const float bot = __fadd_rn(__fmul_rn(l21, cx.w1), __fmul_rn(l22, cx.w));
+    const float res = __fadd_rn(__fmul_rn(top, cy.w1), __fmul_rn(bot, cy.w));
+    dst[i] = static_cast<uint8_t>(min(max(__float2int_rn(res), 0), 255));   // = cvRound
+}
+
 namespace {
+// Host: CLAHE table for one axis of n pixels split into `tiles` tiles, with OpenCV's float
+// maths: t = i * (1.0f / tile) - 0.5f, t1 = floor(t), w = t - t1, w1 = 1 - w, tile indices
+// clamped to [0, tiles-1] and multiplied by `stride` (LUT offset of one tile step).
+std::vector<ClaheAxis> make_clahe_table(int n, int tiles, int stride) {
+    const int tile = n / tiles;
+    const float inv = 1.0f / tile;
+    std::vector<ClaheAxis> t(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) {
+        const float tf = static_cast<float>(i) * inv - 0.5f;
+        const int t1 = static_cast<int>(std::floor(tf));
+        const float w = tf - static_cast<float>(t1);
+        t[i].i1 = std::max(t1, 0) * stride;
+        t[i].i2 = std::min(t1 + 1, tiles - 1) * stride;
+        t[i].w  = w;
+        t[i].w1 = 1.0f - w;
+    }
+    return t;
+}
+
 // Host: per destination index {src0, src1, w0, w1} for one axis, using the same float maths
 // as cv::resize(INTER_LINEAR) (verified by tools/resize_probe.cpp). Columns clamp the index
 // and set the weights to 2048/0 at the edges; rows keep the weights and clamp the row index.
@@ -177,23 +302,26 @@ PinnedBuffer::~PinnedBuffer() {
 GpuBlur5::GpuBlur5(int width, int height, int channels, bool own_host_buffers, GpuMode mode,
                    int src_width, int src_height)
     : width_(width), height_(height), channels_(channels), mode_(mode),
-      src_width_(mode == GpuMode::Front ? src_width : width),
-      src_height_(mode == GpuMode::Front ? src_height : height),
+      src_width_(gpu_mode_resizes(mode) ? src_width : width),
+      src_height_(gpu_mode_resizes(mode) ? src_height : height),
       bytes_(static_cast<size_t>(width) * height * channels),
       in_bytes_(static_cast<size_t>(src_width_) * src_height_ * channels),
       out_bytes_(mode == GpuMode::Blur ? bytes_ : static_cast<size_t>(width) * height) {
     if (width < 3 || height < 3 || (channels != 1 && channels != 3))
         throw std::invalid_argument("GpuBlur5: need width,height >= 3 and channels 1 or 3");
     if (mode != GpuMode::Blur && channels != 3)
-        throw std::invalid_argument("GpuBlur5: BlurGray/Front need 3-channel (BGR) input");
-    if (mode == GpuMode::Front && (src_width < 1 || src_height < 1))
-        throw std::invalid_argument("GpuBlur5: Front mode needs the decoded frame size");
+        throw std::invalid_argument("GpuBlur5: gray modes need 3-channel (BGR) input");
+    if (gpu_mode_resizes(mode) && (src_width < 1 || src_height < 1))
+        throw std::invalid_argument("GpuBlur5: Front/Clahe mode needs the decoded frame size");
+    if (gpu_mode_clahe(mode) && (width % config::CLAHE_TILES || height % config::CLAHE_TILES))
+        throw std::invalid_argument("GpuBlur5: Clahe mode needs width and height divisible by "
+                                    "the CLAHE tile count (no CLAHE padding)");
     try {
         if (own_host_buffers) {
             CUDA_CHECK(cudaMallocHost(&h_in_,  in_bytes_));    // pinned
             CUDA_CHECK(cudaMallocHost(&h_out_, out_bytes_));   // pinned
         }
-        if (mode == GpuMode::Front) {
+        if (gpu_mode_resizes(mode)) {
             CUDA_CHECK(cudaMalloc(&d_src_, in_bytes_));
             const std::vector<int> xt = make_linear_table(src_width_, width_, true);
             const std::vector<int> yt = make_linear_table(src_height_, height_, false);
@@ -205,6 +333,20 @@ GpuBlur5::GpuBlur5(int width, int height, int channels, bool own_host_buffers, G
         CUDA_CHECK(cudaMalloc(&d_in_,  bytes_));
         CUDA_CHECK(cudaMalloc(&d_tmp_, bytes_ * sizeof(uint16_t)));
         CUDA_CHECK(cudaMalloc(&d_out_, out_bytes_));
+        if (gpu_mode_clahe(mode)) {
+            const int tiles = config::CLAHE_TILES;
+            const int area = (width_ / tiles) * (height_ / tiles);
+            clahe_clip_ = std::max(static_cast<int>(config::CLAHE_CLIP_LIMIT * area / kClaheBins), 1);
+            clahe_scale_ = static_cast<float>(kClaheBins - 1) / area;
+            const std::vector<ClaheAxis> cx = make_clahe_table(width_, tiles, kClaheBins);
+            const std::vector<ClaheAxis> cy = make_clahe_table(height_, tiles, tiles * kClaheBins);
+            CUDA_CHECK(cudaMalloc(&d_clahe_, out_bytes_));
+            CUDA_CHECK(cudaMalloc(&d_lut_, static_cast<size_t>(tiles) * tiles * kClaheBins));
+            CUDA_CHECK(cudaMalloc(&d_cx_, cx.size() * sizeof(ClaheAxis)));
+            CUDA_CHECK(cudaMalloc(&d_cy_, cy.size() * sizeof(ClaheAxis)));
+            CUDA_CHECK(cudaMemcpy(d_cx_, cx.data(), cx.size() * sizeof(ClaheAxis), cudaMemcpyHostToDevice));
+            CUDA_CHECK(cudaMemcpy(d_cy_, cy.data(), cy.size() * sizeof(ClaheAxis), cudaMemcpyHostToDevice));
+        }
         CUDA_CHECK(cudaStreamCreateWithFlags(&stream_, cudaStreamNonBlocking));
         for (auto& e : ev_) CUDA_CHECK(cudaEventCreate(&e));
     } catch (...) {
@@ -237,6 +379,11 @@ void GpuBlur5::release() noexcept {
     if (d_xtab_) CUDA_WARN(cudaFree(d_xtab_));
     if (d_src_)  CUDA_WARN(cudaFree(d_src_));
     d_ytab_ = nullptr; d_xtab_ = nullptr; d_src_ = nullptr;
+    if (d_cy_)    CUDA_WARN(cudaFree(d_cy_));
+    if (d_cx_)    CUDA_WARN(cudaFree(d_cx_));
+    if (d_lut_)   CUDA_WARN(cudaFree(d_lut_));
+    if (d_clahe_) CUDA_WARN(cudaFree(d_clahe_));
+    d_cy_ = nullptr; d_cx_ = nullptr; d_lut_ = nullptr; d_clahe_ = nullptr;
 }
 
 void GpuBlur5::enqueue(const uint8_t* h_in, uint8_t* h_out) {
@@ -245,7 +392,7 @@ void GpuBlur5::enqueue(const uint8_t* h_in, uint8_t* h_out) {
     const dim3 grid((width_ + block.x - 1) / block.x, (height_ + block.y - 1) / block.y);
 
     CUDA_CHECK(cudaEventRecord(ev_[0], stream_));
-    if (mode_ == GpuMode::Front) {
+    if (gpu_mode_resizes(mode_)) {
         CUDA_CHECK(cudaMemcpyAsync(d_src_, h_in, in_bytes_, cudaMemcpyHostToDevice, stream_));
         CUDA_CHECK(cudaEventRecord(ev_[1], stream_));
         resize_linear_8u3<<<grid, block, 0, stream_>>>(d_src_, src_width_, d_in_, width_, height_,
@@ -266,8 +413,21 @@ void GpuBlur5::enqueue(const uint8_t* h_in, uint8_t* h_out) {
     }
     CUDA_CHECK(cudaGetLastError());
     CUDA_CHECK(cudaEventRecord(ev_[3], stream_));
-    CUDA_CHECK(cudaMemcpyAsync(h_out, d_out_, out_bytes_, cudaMemcpyDeviceToHost, stream_));
-    CUDA_CHECK(cudaEventRecord(ev_[4], stream_));
+    const uint8_t* d_final = d_out_;
+    if (gpu_mode_clahe(mode_)) {
+        const int tiles = config::CLAHE_TILES;
+        clahe_lut<<<tiles * tiles, kClaheBins, 0, stream_>>>(d_out_, width_, tiles, width_ / tiles,
+                                                            height_ / tiles, clahe_clip_,
+                                                            clahe_scale_, d_lut_);
+        CUDA_CHECK(cudaGetLastError());
+        clahe_interp<<<grid, block, 0, stream_>>>(d_out_, d_clahe_, width_, height_, d_lut_,
+                                                  d_cx_, d_cy_);
+        CUDA_CHECK(cudaGetLastError());
+        d_final = d_clahe_;
+    }
+    CUDA_CHECK(cudaEventRecord(ev_[4], stream_));   // CLAHE time = ev3 -> ev4 (0 without Clahe)
+    CUDA_CHECK(cudaMemcpyAsync(h_out, d_final, out_bytes_, cudaMemcpyDeviceToHost, stream_));
+    CUDA_CHECK(cudaEventRecord(ev_[5], stream_));
 }
 
 GpuBlurTimings GpuBlur5::wait() {
@@ -276,14 +436,22 @@ GpuBlurTimings GpuBlur5::wait() {
     CUDA_CHECK(cudaEventElapsedTime(&t.h2d_ms,    ev_[0], ev_[1]));
     CUDA_CHECK(cudaEventElapsedTime(&t.resize_ms, ev_[1], ev_[2]));
     CUDA_CHECK(cudaEventElapsedTime(&t.kernel_ms, ev_[2], ev_[3]));
-    CUDA_CHECK(cudaEventElapsedTime(&t.d2h_ms,    ev_[3], ev_[4]));
+    CUDA_CHECK(cudaEventElapsedTime(&t.clahe_ms,  ev_[3], ev_[4]));
+    CUDA_CHECK(cudaEventElapsedTime(&t.d2h_ms,    ev_[4], ev_[5]));
     return t;
 }
 
 void GpuBlur5::download_resized(uint8_t* host) {
-    if (mode_ != GpuMode::Front) throw std::logic_error("download_resized: Front mode only");
+    if (!gpu_mode_resizes(mode_)) throw std::logic_error("download_resized: Front/Clahe mode only");
     if (!host) throw std::invalid_argument("download_resized: null host buffer");
     CUDA_CHECK(cudaMemcpyAsync(host, d_in_, bytes_, cudaMemcpyDeviceToHost, stream_));
+    CUDA_CHECK(cudaStreamSynchronize(stream_));
+}
+
+void GpuBlur5::download_gray(uint8_t* host) {
+    if (!gpu_mode_clahe(mode_)) throw std::logic_error("download_gray: Clahe mode only");
+    if (!host) throw std::invalid_argument("download_gray: null host buffer");
+    CUDA_CHECK(cudaMemcpyAsync(host, d_out_, out_bytes_, cudaMemcpyDeviceToHost, stream_));
     CUDA_CHECK(cudaStreamSynchronize(stream_));
 }
 

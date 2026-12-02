@@ -15,3 +15,9 @@ int run_gpu_gray_check(const std::string& input_path, int tolerance, BlockShape 
 // frame vs filters::resize_frame AND the final gray vs resize_frame + apply_blur + apply_gray,
 // on synthetic sizes and every video frame. Same return codes.
 int run_gpu_front_check(const std::string& input_path, int tolerance, BlockShape block = {});
+
+// GPU step 4a: Clahe mode (resize -> blur -> gray -> CLAHE on the GPU). Checks, on synthetic
+// sizes/contents and every video frame: (1) the GPU gray before CLAHE vs the CPU front,
+// (2) the GPU CLAHE output vs the CPU chain (front + apply_clahe), and (3) stage-isolated:
+// apply_clahe applied to the GPU's own gray vs the GPU CLAHE output. Same return codes.
+int run_gpu_clahe_check(const std::string& input_path, int tolerance, BlockShape block = {});

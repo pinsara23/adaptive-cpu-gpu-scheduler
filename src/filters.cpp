@@ -1,4 +1,5 @@
 #include "filters.hpp"
+#include "config.hpp"
 
 namespace filters {
     cv::Mat resize_frame(const cv::Mat& input, int width, int height) {
@@ -29,7 +30,8 @@ namespace filters {
         // CLAHE writes a new output and never modifies its input, so the clone is dropped.
         const cv::Mat gray = apply_gray(input);
         cv::Mat output;
-        cv::Ptr<cv::CLAHE> clahe = cv::createCLAHE(2.0, cv::Size(8, 8));
+        cv::Ptr<cv::CLAHE> clahe = cv::createCLAHE(config::CLAHE_CLIP_LIMIT,
+                                                     cv::Size(config::CLAHE_TILES, config::CLAHE_TILES));
         clahe->apply(gray, output);
         return output;
     }

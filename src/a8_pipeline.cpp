@@ -129,7 +129,7 @@ void run_a8_stage_pipeline(const std::string& input_path, const std::string& out
     const bool pin = env_int("HPC_A8_PIN", 0) != 0;
 
     std::cout << "Executing A8: CPU-GPU Stage Pipeline (" << num_tail << " tail workers, "
-              << num_resize << (mode == GpuMode::Front ? " stage-in" : " resize") << " workers, "
+              << num_resize << (gpu_mode_resizes(mode) ? " stage-in" : " resize") << " workers, "
               << S << " GPU streams, " << K << " pinned pairs, GPU mode: " << gpu_mode_name(mode) << ")...\n";
     
     TraceManager tracer("../traces/a8_trace.csv");
@@ -142,7 +142,7 @@ void run_a8_stage_pipeline(const std::string& input_path, const std::string& out
     const int H = config::TARGET_HEIGHT;
     const int SW = static_cast<int>(cap.get(cv::CAP_PROP_FRAME_WIDTH));    // decoded frame size
     const int SH = static_cast<int>(cap.get(cv::CAP_PROP_FRAME_HEIGHT));
-    const char* r_role = (mode == GpuMode::Front) ? "stagein" : "resize";   // what the R stage does
+    const char* r_role = gpu_mode_resizes(mode) ? "stagein" : "resize";   // what the R stage does
 
     cv::VideoWriter writer(output_path, cv::VideoWriter::fourcc('m', 'p', '4', 'v'),
                            cap.get(cv::CAP_PROP_FPS), cv::Size(W, H), false);
@@ -196,7 +196,7 @@ void run_a8_stage_pipeline(const std::string& input_path, const std::string& out
     std::vector<GpuRecord> gpu_records;   // written only by the GPU thread
     gpu_records.reserve(total_frames > 0 ? static_cast<size_t>(total_frames) : 1024);
 
-    // ---- R workers: [pool wait] -> pop Q1 -> resize (or stage-in copy in Front mode) into pinned in -> Q2 ----
+    // ---- R workers: [pool wait] -> pop Q1 -> resize (or stage-in copy when the GPU resizes) into pinned in -> Q2 ----
     auto resize_func = [&](int id) {
         try {
             if (pin && !pin_current_thread(cpu_of(2 + id)))
@@ -278,7 +278,8 @@ void run_a8_stage_pipeline(const std::string& input_path, const std::string& out
         } catch (const std::exception& e) { fatal("GPU thread", 0, e.what()); }
     };
 
-    // ---- Tail workers: pop Q3 -> CLAHE/Sobel/sharpen from pinned `out` -> release pair -> reorder ----
+    // ---- Tail workers: pop Q3 -> CPU tail of the GPU mode (process_tail_after_gpu) from pinned
+    //      `out` -> release pair -> reorder ----
     auto tail_func = [&](int id) {
         try {
             if (pin && !pin_current_thread(cpu_of(2 + num_resize + id)))
@@ -361,15 +362,15 @@ void run_a8_stage_pipeline(const std::string& input_path, const std::string& out
     tracer.flush();
 
     // Per-frame GPU timings (written after timing stops).
-    std::vector<double> h2d, rsz, kern, d2h, lat;
+    std::vector<double> h2d, rsz, kern, clh, d2h, lat;
     std::ofstream csv("../traces/a8_gpu_timings.csv");
-    csv << "frame_id,slot,pair,h2d_ms,resize_ms,kernel_ms,d2h_ms,submit_to_done_ms\n";
+    csv << "frame_id,slot,pair,h2d_ms,resize_ms,kernel_ms,d2h_ms,submit_to_done_ms,clahe_ms\n";
     for (const auto& r : gpu_records) {
         csv << r.frame_id << ',' << r.slot << ',' << r.pair << ',' << r.t.h2d_ms << ','
             << r.t.resize_ms << ',' << r.t.kernel_ms << ',' << r.t.d2h_ms << ','
-            << r.submit_to_done_ms << '\n';
+            << r.submit_to_done_ms << ',' << r.t.clahe_ms << '\n';
         h2d.push_back(r.t.h2d_ms); rsz.push_back(r.t.resize_ms); kern.push_back(r.t.kernel_ms);
-        d2h.push_back(r.t.d2h_ms); lat.push_back(r.submit_to_done_ms);
+        clh.push_back(r.t.clahe_ms); d2h.push_back(r.t.d2h_ms); lat.push_back(r.submit_to_done_ms);
     }
 
     std::cout << (ok ? "Pipeline A8 finished successfully.\n" : "Pipeline A8 finished WITH ERRORS.\n");
@@ -378,8 +379,9 @@ void run_a8_stage_pipeline(const std::string& input_path, const std::string& out
     std::cout << "Total Time:   " << elapsed.count() << " seconds\n";
     std::cout << "GPU Setup Time: " << setup_s << " seconds (excluded from Total Time)\n";
     std::printf("GPU %s per frame (median, CUDA events): H2D %.3f ms, resize %.3f ms, kernels %.3f ms, "
-                "D2H %.3f ms; submit-to-done (host) %.3f ms\n", gpu_mode_name(mode),
-                median_of(h2d), median_of(rsz), median_of(kern), median_of(d2h), median_of(lat));
+                "CLAHE %.3f ms, D2H %.3f ms; submit-to-done (host) %.3f ms\n", gpu_mode_name(mode),
+                median_of(h2d), median_of(rsz), median_of(kern), median_of(clh), median_of(d2h),
+                median_of(lat));
 
     // Stage summary: per-frame means; util = busy / (threads x Total Time).
     const double total_ms = elapsed.count() * 1000.0;

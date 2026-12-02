@@ -43,6 +43,13 @@ int main(int argc, char** argv) {
                 return -1;
             }
         }
+        else if (a.rfind("--gpu=", 0) == 0) {
+            if (!parse_gpu_mode(a.substr(6), config::gpu_mode)) {
+                cerr << "Error: unknown GPU mode '" << a.substr(6) << "' (use one of: "
+                     << gpu_mode_choices() << ")\n";
+                return -1;
+            }
+        }
         else argv[out++] = argv[i];
     }
     argc = out;
@@ -171,7 +178,7 @@ int main(int argc, char** argv) {
     }
     else {
         cerr << "Error: unknown algorithm or command '" << algo << "'\n";
-        cerr << "Usage: ./video_pipeline [A0..A8 [--gpu=blur|blurgray|front] | CUDA_INFO | TOPO | PCIE_BENCH |"
+        cerr << "Usage: ./video_pipeline [A0..A8 [--gpu=blur|blurgray|front|clahe] | CUDA_INFO | TOPO | PCIE_BENCH |"
                 " BLUR_CHECK|GRAY_CHECK|FRONT_CHECK|CLAHE_CHECK [tol] [<x>x<y>] | GPU_STREAM_BENCH | GPU_SWEEP ...]"
                 " [--no-encode]\n";
         return -1;

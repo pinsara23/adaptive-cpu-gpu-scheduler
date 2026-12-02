@@ -17,7 +17,9 @@ else
           "A6 --gpu=blurgray" "A7 1 1 --gpu=blurgray" "A7 4 2 --gpu=blurgray" "A7 8 8 --gpu=blurgray"
           "A8 1 1 --gpu=blurgray" "A8 6 1 --gpu=blurgray" "A8 8 2 --gpu=blurgray"
           "A6 --gpu=front" "A7 1 1 --gpu=front" "A7 4 2 --gpu=front" "A7 8 8 --gpu=front"
-          "A8 1 1 --gpu=front" "A8 6 1 --gpu=front" "A8 8 2 --gpu=front")
+          "A8 1 1 --gpu=front" "A8 6 1 --gpu=front" "A8 8 2 --gpu=front"
+          "A6 --gpu=clahe" "A7 1 1 --gpu=clahe" "A7 4 2 --gpu=clahe" "A7 8 8 --gpu=clahe"
+          "A8 1 1 --gpu=clahe" "A8 6 1 --gpu=clahe" "A8 8 2 --gpu=clahe")
 fi
 
 fail=0
@@ -38,7 +40,6 @@ for spec in "${specs[@]}"; do
 done
 
 # A8 stress case: no spare pinned pairs (K = R + S + T), maximum buffer reuse.
-# A8 stress case: no spare pinned pairs (K = R + S + T), maximum buffer reuse.
 if [ "$has_cuda" = 1 ]; then
   HPC_A8_SLACK=0 ./video_pipeline A8 8 2 > /tmp/run_A8_stress.log 2>&1
   check "A8 8 2 (HPC_A8_SLACK=0)" /tmp/run_A8_stress.log A8
@@ -46,5 +47,7 @@ if [ "$has_cuda" = 1 ]; then
   check "A8 8 2 --gpu=blurgray (HPC_A8_SLACK=0)" /tmp/run_A8_stress.log A8
   HPC_A8_SLACK=0 ./video_pipeline A8 8 2 --gpu=front > /tmp/run_A8_stress.log 2>&1
   check "A8 8 2 --gpu=front (HPC_A8_SLACK=0)" /tmp/run_A8_stress.log A8
+  HPC_A8_SLACK=0 ./video_pipeline A8 8 2 --gpu=clahe > /tmp/run_A8_stress.log 2>&1
+  check "A8 8 2 --gpu=clahe (HPC_A8_SLACK=0)" /tmp/run_A8_stress.log A8
 fi
 exit $fail

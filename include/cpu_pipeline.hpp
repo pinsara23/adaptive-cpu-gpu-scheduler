@@ -41,15 +41,18 @@ cv::Mat process_tail_after_clahe_cpu(const cv::Mat& clahe,
                                      TraceManager& tracer,
                                      const std::string& resource);
 
-// CPU tail after a GPU stage: Blur returns BGR (gray conversion still on the CPU),
-// BlurGray returns gray (tail starts at CLAHE).
+// CPU tail after a GPU stage, chosen by what the GPU already did:
+//   Blur             -> BGR out: gray -> CLAHE -> Sobel -> sharpen
+//   BlurGray / Front -> gray out: CLAHE -> Sobel -> sharpen
+//   Clahe            -> CLAHE-enhanced gray out: Sobel -> sharpen
 cv::Mat process_tail_after_gpu(const cv::Mat& gpu_out, GpuMode mode,
                                int frame_id, TraceManager& tracer,
                                const std::string& resource);
 
-// Prepares a decoded frame as GPU input in pinned memory. Front mode copies the decoded BGR
-// frame unchanged (the GPU resizes; traced as "stage_in"); the other modes resize it to
-// width x height on the CPU (traced as "resize"). in_bytes = the GPU object's in_bytes().
+// Prepares a decoded frame as GPU input in pinned memory. Modes in which the GPU resizes
+// (gpu_mode_resizes: Front, Clahe) copy the decoded BGR frame unchanged (traced as
+// "stage_in"); the other modes resize it to width x height on the CPU (traced as "resize").
+// in_bytes = the GPU object's in_bytes().
 void stage_gpu_input(const cv::Mat& decoded, GpuMode mode, uint8_t* pinned_in, size_t in_bytes,
                      int width, int height, int frame_id, TraceManager& tracer,
                      const std::string& resource);

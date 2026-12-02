@@ -6,7 +6,7 @@
 void stage_gpu_input(const cv::Mat& decoded, GpuMode mode, uint8_t* pinned_in, size_t in_bytes,
                      int width, int height, int frame_id, TraceManager& tracer,
                      const std::string& resource) {
-    if (mode == GpuMode::Front) {
+    if (gpu_mode_resizes(mode)) {
         tracer.recordEvent(frame_id, "stage_in", "start", resource);
         CV_Assert(decoded.type() == CV_8UC3 && decoded.isContinuous());
         CV_Assert(decoded.total() * decoded.elemSize() == in_bytes);   // decoded size fixed at setup
@@ -84,6 +84,7 @@ cv::Mat process_frame_cpu(const cv::Mat& input,
 cv::Mat process_tail_after_gpu(const cv::Mat& gpu_out, GpuMode mode,
                                int frame_id, TraceManager& tracer,
                                const std::string& resource) {
+    if (gpu_mode_clahe(mode)) return process_tail_after_clahe_cpu(gpu_out, frame_id, tracer, resource);
     return gpu_out_channels(mode) == 1
         ? process_tail_gray_cpu(gpu_out, frame_id, tracer, resource)
         : process_tail_cpu(gpu_out, frame_id, tracer, resource);

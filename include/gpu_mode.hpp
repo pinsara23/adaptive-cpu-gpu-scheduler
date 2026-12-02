@@ -6,8 +6,7 @@
 //   Blur:     resized BGR -> blur -> BGR (Stage 5; --gpu=blur)
 //   BlurGray: resized BGR -> blur -> BGR2GRAY -> gray (step 2a; --gpu=blurgray)
 //   Front:    decoded BGR -> resize -> blur -> BGR2GRAY -> gray (step 2b; --gpu=front)
-//   Clahe:    decoded BGR -> resize -> blur -> BGR2GRAY -> CLAHE -> gray (step 4a;
-//             selectable with --gpu=clahe from step 4a.3, checks only until then)
+//   Clahe:    decoded BGR -> resize -> blur -> BGR2GRAY -> CLAHE -> gray (step 4a; --gpu=clahe)
 enum class GpuMode { Blur, BlurGray, Front, Clahe };
 
 inline const char* gpu_mode_name(GpuMode m) {
@@ -20,12 +19,14 @@ inline const char* gpu_mode_name(GpuMode m) {
     return "?";
 }
 
-// Step 4a.2: "clahe" is deliberately NOT accepted yet; A6/A7/A8 still need their Clahe
-// tail and stage-in (step 4a.3). Until then only CLAHE_CHECK uses GpuMode::Clahe.
+// Names accepted by --gpu= (and listed in its error message).
+inline const char* gpu_mode_choices() { return "blur, blurgray, front, clahe"; }
+
 inline bool parse_gpu_mode(const std::string& s, GpuMode& out) {
     if (s == "blur")     { out = GpuMode::Blur;     return true; }
     if (s == "blurgray") { out = GpuMode::BlurGray; return true; }
     if (s == "front")    { out = GpuMode::Front;    return true; }
+    if (s == "clahe")    { out = GpuMode::Clahe;    return true; }
     return false;
 }
 

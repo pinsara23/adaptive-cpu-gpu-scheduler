@@ -736,14 +736,16 @@ void run_a6_gpu_pipeline(const std::string& input_path, const std::string& outpu
     tracer.flush();
 
     // Per-frame GPU timings from CUDA events (written after timing stops).
-    std::vector<double> h2d, rsz, kern, clh, d2h, wall;
+    std::vector<double> h2d, rsz, kern, clh, sob, shp, d2h, wall;
     std::ofstream csv("../traces/a6_gpu_timings.csv");
-    csv << "frame_id,h2d_ms,resize_ms,kernel_ms,d2h_ms,wall_ms,clahe_ms\n";
+    csv << "frame_id,h2d_ms,resize_ms,kernel_ms,d2h_ms,wall_ms,clahe_ms,sobel_ms,sharpen_ms\n";
     for (const auto& g : gpu_times) {
         csv << g.frame_id << ',' << g.t.h2d_ms << ',' << g.t.resize_ms << ',' << g.t.kernel_ms << ','
-            << g.t.d2h_ms << ',' << g.t.wall_ms << ',' << g.t.clahe_ms << '\n';
+            << g.t.d2h_ms << ',' << g.t.wall_ms << ',' << g.t.clahe_ms << ',' << g.t.sobel_ms << ','
+            << g.t.sharpen_ms << '\n';
         h2d.push_back(g.t.h2d_ms); rsz.push_back(g.t.resize_ms); kern.push_back(g.t.kernel_ms);
-        clh.push_back(g.t.clahe_ms); d2h.push_back(g.t.d2h_ms); wall.push_back(g.t.wall_ms);
+        clh.push_back(g.t.clahe_ms); sob.push_back(g.t.sobel_ms); shp.push_back(g.t.sharpen_ms);
+        d2h.push_back(g.t.d2h_ms); wall.push_back(g.t.wall_ms);
     }
 
     if (total_frames > 0 && current_frame_id != total_frames) {
@@ -758,9 +760,9 @@ void run_a6_gpu_pipeline(const std::string& input_path, const std::string& outpu
     std::cout << "Total Time:   " << elapsed.count() << " seconds\n";
     std::cout << "GPU Setup Time: " << setup_s << " seconds (excluded from Total Time)\n";
     std::printf("GPU %s per frame (median, CUDA events): H2D %.3f ms, resize %.3f ms, kernels %.3f ms, "
-                "CLAHE %.3f ms, D2H %.3f ms, wall %.3f ms\n", gpu_mode_name(mode),
-                median_of(h2d), median_of(rsz), median_of(kern), median_of(clh), median_of(d2h),
-                median_of(wall));
+                "CLAHE %.3f ms, Sobel %.3f ms, sharpen %.3f ms, D2H %.3f ms, wall %.3f ms\n",
+                gpu_mode_name(mode), median_of(h2d), median_of(rsz), median_of(kern), median_of(clh),
+                median_of(sob), median_of(shp), median_of(d2h), median_of(wall));
 }
 
 // A7: Fixed multi-stream GPU.
@@ -901,16 +903,18 @@ void run_a7_multistream_pipeline(const std::string& input_path, const std::strin
     tracer.flush();
 
     // Per-frame GPU timings and slot waits (written after timing stops).
-    std::vector<double> h2d, rsz, kern, clh, d2h, wall, waits;
+    std::vector<double> h2d, rsz, kern, clh, sob, shp, d2h, wall, waits;
     std::ofstream csv("../traces/a7_gpu_timings.csv");
-    csv << "frame_id,worker,slot,wait_ms,h2d_ms,resize_ms,kernel_ms,d2h_ms,wall_ms,clahe_ms\n";
+    csv << "frame_id,worker,slot,wait_ms,h2d_ms,resize_ms,kernel_ms,d2h_ms,wall_ms,clahe_ms,sobel_ms,sharpen_ms\n";
     for (const auto& per_worker : records) {
         for (const auto& r : per_worker) {
             csv << r.frame_id << ',' << r.worker << ',' << r.slot << ',' << r.wait_ms << ','
                 << r.t.h2d_ms << ',' << r.t.resize_ms << ',' << r.t.kernel_ms << ','
-                << r.t.d2h_ms << ',' << r.t.wall_ms << ',' << r.t.clahe_ms << '\n';
+                << r.t.d2h_ms << ',' << r.t.wall_ms << ',' << r.t.clahe_ms << ',' << r.t.sobel_ms << ','
+                << r.t.sharpen_ms << '\n';
             h2d.push_back(r.t.h2d_ms); rsz.push_back(r.t.resize_ms); kern.push_back(r.t.kernel_ms);
-            clh.push_back(r.t.clahe_ms); d2h.push_back(r.t.d2h_ms); wall.push_back(r.t.wall_ms);
+            clh.push_back(r.t.clahe_ms); sob.push_back(r.t.sobel_ms); shp.push_back(r.t.sharpen_ms);
+            d2h.push_back(r.t.d2h_ms); wall.push_back(r.t.wall_ms);
             waits.push_back(r.wait_ms);
         }
     }
@@ -925,9 +929,9 @@ void run_a7_multistream_pipeline(const std::string& input_path, const std::strin
     std::cout << "Total Time:   " << elapsed.count() << " seconds\n";
     std::cout << "GPU Setup Time: " << setup_s << " seconds (excluded from Total Time)\n";
     std::printf("GPU %s per frame (median, CUDA events): H2D %.3f ms, resize %.3f ms, kernels %.3f ms, "
-                "CLAHE %.3f ms, D2H %.3f ms, wall %.3f ms\n", gpu_mode_name(mode),
-                median_of(h2d), median_of(rsz), median_of(kern), median_of(clh), median_of(d2h),
-                median_of(wall));
+                "CLAHE %.3f ms, Sobel %.3f ms, sharpen %.3f ms, D2H %.3f ms, wall %.3f ms\n",
+                gpu_mode_name(mode), median_of(h2d), median_of(rsz), median_of(kern), median_of(clh),
+                median_of(sob), median_of(shp), median_of(d2h), median_of(wall));
     std::printf("GPU slot wait per frame: mean %.3f ms, median %.3f ms (max frames on GPU: %d)\n",
                 wait_mean, median_of(waits), std::min(num_workers, num_slots));
 }

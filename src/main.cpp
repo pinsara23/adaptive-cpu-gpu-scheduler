@@ -180,7 +180,7 @@ int main(int argc, char** argv) {
     }
     else {
         cerr << "Error: unknown algorithm or command '" << algo << "'\n";
-        cerr << "Usage: ./video_pipeline [A0..A8 [--gpu=blur|blurgray|front|clahe] | CUDA_INFO | TOPO | PCIE_BENCH |"
+        cerr << "Usage: ./video_pipeline [A0..A8 [--gpu=blur|blurgray|front|clahe|all] | CUDA_INFO | TOPO | PCIE_BENCH |"
                 " BLUR_CHECK|GRAY_CHECK|FRONT_CHECK|CLAHE_CHECK|ALL_CHECK [tol] [<x>x<y>] | GPU_STREAM_BENCH | GPU_SWEEP ...]"
                 " [--no-encode]\n";
         return -1;

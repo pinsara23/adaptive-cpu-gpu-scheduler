@@ -362,15 +362,17 @@ void run_a8_stage_pipeline(const std::string& input_path, const std::string& out
     tracer.flush();
 
     // Per-frame GPU timings (written after timing stops).
-    std::vector<double> h2d, rsz, kern, clh, d2h, lat;
+    std::vector<double> h2d, rsz, kern, clh, sob, shp, d2h, lat;
     std::ofstream csv("../traces/a8_gpu_timings.csv");
-    csv << "frame_id,slot,pair,h2d_ms,resize_ms,kernel_ms,d2h_ms,submit_to_done_ms,clahe_ms\n";
+    csv << "frame_id,slot,pair,h2d_ms,resize_ms,kernel_ms,d2h_ms,submit_to_done_ms,clahe_ms,sobel_ms,sharpen_ms\n";
     for (const auto& r : gpu_records) {
         csv << r.frame_id << ',' << r.slot << ',' << r.pair << ',' << r.t.h2d_ms << ','
             << r.t.resize_ms << ',' << r.t.kernel_ms << ',' << r.t.d2h_ms << ','
-            << r.submit_to_done_ms << ',' << r.t.clahe_ms << '\n';
+            << r.submit_to_done_ms << ',' << r.t.clahe_ms << ',' << r.t.sobel_ms << ','
+            << r.t.sharpen_ms << '\n';
         h2d.push_back(r.t.h2d_ms); rsz.push_back(r.t.resize_ms); kern.push_back(r.t.kernel_ms);
-        clh.push_back(r.t.clahe_ms); d2h.push_back(r.t.d2h_ms); lat.push_back(r.submit_to_done_ms);
+        clh.push_back(r.t.clahe_ms); sob.push_back(r.t.sobel_ms); shp.push_back(r.t.sharpen_ms);
+        d2h.push_back(r.t.d2h_ms); lat.push_back(r.submit_to_done_ms);
     }
 
     std::cout << (ok ? "Pipeline A8 finished successfully.\n" : "Pipeline A8 finished WITH ERRORS.\n");
@@ -379,9 +381,9 @@ void run_a8_stage_pipeline(const std::string& input_path, const std::string& out
     std::cout << "Total Time:   " << elapsed.count() << " seconds\n";
     std::cout << "GPU Setup Time: " << setup_s << " seconds (excluded from Total Time)\n";
     std::printf("GPU %s per frame (median, CUDA events): H2D %.3f ms, resize %.3f ms, kernels %.3f ms, "
-                "CLAHE %.3f ms, D2H %.3f ms; submit-to-done (host) %.3f ms\n", gpu_mode_name(mode),
-                median_of(h2d), median_of(rsz), median_of(kern), median_of(clh), median_of(d2h),
-                median_of(lat));
+                "CLAHE %.3f ms, Sobel %.3f ms, sharpen %.3f ms, D2H %.3f ms; submit-to-done (host) %.3f ms\n",
+                gpu_mode_name(mode), median_of(h2d), median_of(rsz), median_of(kern), median_of(clh),
+                median_of(sob), median_of(shp), median_of(d2h), median_of(lat));
 
     // Stage summary: per-frame means; util = busy / (threads x Total Time).
     const double total_ms = elapsed.count() * 1000.0;

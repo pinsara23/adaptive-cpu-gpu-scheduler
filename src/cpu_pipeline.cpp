@@ -84,6 +84,13 @@ cv::Mat process_frame_cpu(const cv::Mat& input,
 cv::Mat process_tail_after_gpu(const cv::Mat& gpu_out, GpuMode mode,
                                int frame_id, TraceManager& tracer,
                                const std::string& resource) {
+    if (gpu_mode_all(mode)) {   // must come first: All also counts as a CLAHE mode
+        CV_Assert(gpu_out.type() == CV_8UC1);
+        tracer.recordEvent(frame_id, "copy_out", "start", resource);
+        cv::Mat out = gpu_out.clone();   // owning copy: the pinned buffer will be reused
+        tracer.recordEvent(frame_id, "copy_out", "end", resource);
+        return out;
+    }
     if (gpu_mode_clahe(mode)) return process_tail_after_clahe_cpu(gpu_out, frame_id, tracer, resource);
     return gpu_out_channels(mode) == 1
         ? process_tail_gray_cpu(gpu_out, frame_id, tracer, resource)

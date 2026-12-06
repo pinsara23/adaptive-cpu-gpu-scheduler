@@ -8,7 +8,7 @@
 //   Front:    decoded BGR -> resize -> blur -> BGR2GRAY -> gray (step 2b; --gpu=front)
 //   Clahe:    decoded BGR -> resize -> blur -> BGR2GRAY -> CLAHE -> gray (step 4a; --gpu=clahe)
 //   All:      decoded BGR -> resize -> blur -> BGR2GRAY -> CLAHE -> Sobel -> sharpen -> final
-//             frame (step 4b; selectable with --gpu=all from step 4b.2, checks only until then)
+//             frame (step 4b; --gpu=all). The CPU only copies the frame out (process_tail_after_gpu)
 enum class GpuMode { Blur, BlurGray, Front, Clahe, All };
 
 inline const char* gpu_mode_name(GpuMode m) {
@@ -23,13 +23,14 @@ inline const char* gpu_mode_name(GpuMode m) {
 }
 
 // Names accepted by --gpu= (and listed in its error message).
-inline const char* gpu_mode_choices() { return "blur, blurgray, front, clahe"; }
+inline const char* gpu_mode_choices() { return "blur, blurgray, front, clahe, all"; }
 
 inline bool parse_gpu_mode(const std::string& s, GpuMode& out) {
     if (s == "blur")     { out = GpuMode::Blur;     return true; }
     if (s == "blurgray") { out = GpuMode::BlurGray; return true; }
     if (s == "front")    { out = GpuMode::Front;    return true; }
     if (s == "clahe")    { out = GpuMode::Clahe;    return true; }
+    if (s == "all")      { out = GpuMode::All;      return true; }
     return false;
 }
 

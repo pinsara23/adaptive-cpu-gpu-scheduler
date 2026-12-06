@@ -19,7 +19,9 @@ else
           "A6 --gpu=front" "A7 1 1 --gpu=front" "A7 4 2 --gpu=front" "A7 8 8 --gpu=front"
           "A8 1 1 --gpu=front" "A8 6 1 --gpu=front" "A8 8 2 --gpu=front"
           "A6 --gpu=clahe" "A7 1 1 --gpu=clahe" "A7 4 2 --gpu=clahe" "A7 8 8 --gpu=clahe"
-          "A8 1 1 --gpu=clahe" "A8 6 1 --gpu=clahe" "A8 8 2 --gpu=clahe")
+          "A8 1 1 --gpu=clahe" "A8 6 1 --gpu=clahe" "A8 8 2 --gpu=clahe"
+          "A6 --gpu=all" "A7 1 1 --gpu=all" "A7 4 2 --gpu=all" "A7 8 8 --gpu=all"
+          "A8 1 1 --gpu=all" "A8 6 1 --gpu=all" "A8 8 2 --gpu=all")
 fi
 
 fail=0
@@ -49,5 +51,7 @@ if [ "$has_cuda" = 1 ]; then
   check "A8 8 2 --gpu=front (HPC_A8_SLACK=0)" /tmp/run_A8_stress.log A8
   HPC_A8_SLACK=0 ./video_pipeline A8 8 2 --gpu=clahe > /tmp/run_A8_stress.log 2>&1
   check "A8 8 2 --gpu=clahe (HPC_A8_SLACK=0)" /tmp/run_A8_stress.log A8
+  HPC_A8_SLACK=0 ./video_pipeline A8 8 2 --gpu=all > /tmp/run_A8_stress.log 2>&1
+  check "A8 8 2 --gpu=all (HPC_A8_SLACK=0)" /tmp/run_A8_stress.log A8
 fi
 exit $fail

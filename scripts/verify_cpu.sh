@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Runs A0-A5 (and A6-A8 when the build has CUDA) and compares decoded-frame md5s
 # against the saved A0 reference.
+# CUDA builds: 51 checks = 45 loop entries (7 CPU + 5 GPU modes x 7 + 3 A8 run-time S runs)
+#              + 6 zero-slack A8 stress runs (one per GPU mode + one with S=8).
 # Usage (from repo root): bash scripts/verify_cpu.sh
 set -u
 REF="$HOME/hpc_ref/A0_ref.md5"
@@ -21,7 +23,9 @@ else
           "A6 --gpu=clahe" "A7 1 1 --gpu=clahe" "A7 4 2 --gpu=clahe" "A7 8 8 --gpu=clahe"
           "A8 1 1 --gpu=clahe" "A8 6 1 --gpu=clahe" "A8 8 2 --gpu=clahe"
           "A6 --gpu=all" "A7 1 1 --gpu=all" "A7 4 2 --gpu=all" "A7 8 8 --gpu=all"
-          "A8 1 1 --gpu=all" "A8 6 1 --gpu=all" "A8 8 2 --gpu=all")
+          "A8 1 1 --gpu=all" "A8 6 1 --gpu=all" "A8 8 2 --gpu=all"
+          # A8 run-time stream count S (A8 T R S): S=1, S=8, and S=4 in blur mode (largest buffers)
+          "A8 1 1 1 --gpu=all" "A8 4 1 8 --gpu=all" "A8 6 1 4")
 fi
 
 fail=0
@@ -53,5 +57,8 @@ if [ "$has_cuda" = 1 ]; then
   check "A8 8 2 --gpu=clahe (HPC_A8_SLACK=0)" /tmp/run_A8_stress.log A8
   HPC_A8_SLACK=0 ./video_pipeline A8 8 2 --gpu=all > /tmp/run_A8_stress.log 2>&1
   check "A8 8 2 --gpu=all (HPC_A8_SLACK=0)" /tmp/run_A8_stress.log A8
+  # Run-time S stress: 8 frames in flight with K = 2 + 8 + 8 = 18 pairs exactly.
+  HPC_A8_SLACK=0 ./video_pipeline A8 8 2 8 --gpu=all > /tmp/run_A8_stress.log 2>&1
+  check "A8 8 2 8 --gpu=all (HPC_A8_SLACK=0)" /tmp/run_A8_stress.log A8
 fi
 exit $fail

@@ -7,6 +7,10 @@
 // own threads, so CPU and GPU work on different frames at the same time and no CPU tail
 // thread ever waits for the GPU.
 //
+// S (num_streams) = GPU stream slots = max frames in flight on the GPU. Run-time parameter
+// (A8 T R [S], default config::A8_GPU_STREAMS = 2); in all mode it limits throughput
+// (Finding 45).
+//
 // Buffer ownership: a frame owns one pinned in/out pair (PinnedPairPool, K pairs) from
 // resize until its tail has finished; queue pushes transfer ownership. Q2/Q3 have
 // capacity K, so pushes into them can never block (enforced with try_push: a failed
@@ -116,8 +120,9 @@ A8Stats sum_stats(const std::vector<A8Stats>& v) {
 }  // namespace
 
 void run_a8_stage_pipeline(const std::string& input_path, const std::string& output_path,
-                           int num_tail, int num_resize) {
-    const int S = config::A8_GPU_STREAMS;
+                           int num_tail, int num_resize, int num_streams) {
+    if (num_streams < 1) throw std::invalid_argument("A8 needs streams >= 1");
+    const int S = num_streams;
     const int slack = env_int("HPC_A8_SLACK", config::A8_POOL_SLACK);
     if (slack < 0) throw std::invalid_argument("HPC_A8_SLACK must be >= 0");
     const int K = num_resize + S + num_tail + slack;

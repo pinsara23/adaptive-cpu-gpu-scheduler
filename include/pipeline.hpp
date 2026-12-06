@@ -25,6 +25,8 @@ void run_a6_gpu_pipeline(const std::string& input_path, const std::string& outpu
 void run_a7_multistream_pipeline(const std::string& input_path, const std::string& output_path,
                                  int num_workers, int num_slots);
 
-// A8: CPU-GPU overlapped stage pipeline (decode -> R resize -> GPU thread -> T tail -> reorder)
+// A8: CPU-GPU overlapped stage pipeline (decode -> R resize -> GPU thread -> T tail -> reorder).
+// num_streams = S = GPU stream slots of the GPU thread = max frames in flight on the GPU
+// (command line: A8 T R [S], default config::A8_GPU_STREAMS).
 void run_a8_stage_pipeline(const std::string& input_path, const std::string& output_path,
-                           int num_tail, int num_resize);
+                           int num_tail, int num_resize, int num_streams);

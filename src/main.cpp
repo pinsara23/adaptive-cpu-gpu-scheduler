@@ -33,17 +33,11 @@ int main(int argc, char** argv) {
 
     configure_allocator();
 
+    // Flags may appear anywhere; everything else stays positional (argv[1] = algorithm).
     int out = 1;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--no-encode") config::no_encode = true;
-        else if (a.rfind("--gpu=", 0) == 0) {
-            if (!parse_gpu_mode(a.substr(6), config::gpu_mode)) {
-                cerr << "Error: unknown GPU mode '" << a.substr(6) << "' (use one of: "
-                     << gpu_mode_choices() << ")\n";
-                return -1;
-            }
-        }
         else if (a.rfind("--gpu=", 0) == 0) {
             if (!parse_gpu_mode(a.substr(6), config::gpu_mode)) {
                 cerr << "Error: unknown GPU mode '" << a.substr(6) << "' (use one of: "
@@ -137,13 +131,15 @@ int main(int argc, char** argv) {
         catch (const std::exception& e) { cerr << "GPU_SWEEP failed: " << e.what() << "\n"; return 2; }
     }
     else if (algo == "A8") {
-        int tail   = (argc > 2) ? stoi(argv[2]) : 6;
-        int resize = (argc > 3) ? stoi(argv[3]) : 1;
-        if (tail < 1 || resize < 1) {
-            cerr << "Error: A8 needs tail >= 1 and resize >= 1 (usage: A8 <tail_workers> <resize_workers>)\n";
+        int tail    = (argc > 2) ? stoi(argv[2]) : 6;
+        int resize  = (argc > 3) ? stoi(argv[3]) : 1;
+        int streams = (argc > 4) ? stoi(argv[4]) : config::A8_GPU_STREAMS;
+        if (tail < 1 || resize < 1 || streams < 1) {
+            cerr << "Error: A8 needs tail >= 1, resize >= 1 and streams >= 1"
+                    " (usage: A8 <tail_workers> <resize_workers> [streams])\n";
             return -1;
         }
-        try { run_a8_stage_pipeline(input_path, output_path, tail, resize); }
+        try { run_a8_stage_pipeline(input_path, output_path, tail, resize, streams); }
         catch (const std::exception& e) { cerr << "A8 failed: " << e.what() << "\n"; return 2; }
     }
     else if (algo == "PCIE_BENCH") {
@@ -180,8 +176,9 @@ int main(int argc, char** argv) {
     }
     else {
         cerr << "Error: unknown algorithm or command '" << algo << "'\n";
-        cerr << "Usage: ./video_pipeline [A0..A8 [--gpu=blur|blurgray|front|clahe|all] | CUDA_INFO | TOPO | PCIE_BENCH |"
-                " BLUR_CHECK|GRAY_CHECK|FRONT_CHECK|CLAHE_CHECK|ALL_CHECK [tol] [<x>x<y>] | GPU_STREAM_BENCH | GPU_SWEEP ...]"
+        cerr << "Usage: ./video_pipeline [A0..A6 | A7 [M S] | A8 [T R [S]]] [--gpu=blur|blurgray|front|clahe|all]"
+                " | CUDA_INFO | TOPO | PCIE_BENCH |"
+                " BLUR_CHECK|GRAY_CHECK|FRONT_CHECK|CLAHE_CHECK|ALL_CHECK [tol] [<x>x<y>] | GPU_STREAM_BENCH | GPU_SWEEP ..."
                 " [--no-encode]\n";
         return -1;
     }

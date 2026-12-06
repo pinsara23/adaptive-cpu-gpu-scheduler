@@ -1,0 +1,60 @@
+# commit=798f84c mode=full uncommitted_files=0 governor=powersave profile=performance ac=1 malloc_tune=on build=Release gpu=NVIDIA_GeForce_RTX_3050_Laptop_GPU
+warm-up pass (discarded)...
+  run 1  A0: 4.31734s
+  run 1  A4 8: 2.42133s
+  run 1  A6 --gpu=clahe: 2.78623s
+  run 1  A6 --gpu=all: 2.36382s
+  run 1  A7 8 2 --gpu=clahe: 2.24289s
+  run 1  A7 8 2 --gpu=all: 2.15563s
+  run 1  A8 4 1 --gpu=clahe: 2.21448s
+  run 1  A8 4 1 --gpu=all: 2.09115s
+  run 1  A8 1 1 --gpu=all: 2.11081s
+  run 2  A0: 4.38001s
+  run 2  A4 8: 2.36396s
+  run 2  A6 --gpu=clahe: 2.82204s
+  run 2  A6 --gpu=all: 2.37433s
+  run 2  A7 8 2 --gpu=clahe: 2.22012s
+  run 2  A7 8 2 --gpu=all: 2.12887s
+  run 2  A8 4 1 --gpu=clahe: 2.20131s
+  run 2  A8 4 1 --gpu=all: 2.09134s
+  run 2  A8 1 1 --gpu=all: 2.10809s
+  run 3  A0: 4.36504s
+  run 3  A4 8: 2.35551s
+  run 3  A6 --gpu=clahe: 2.81259s
+  run 3  A6 --gpu=all: 2.37623s
+  run 3  A7 8 2 --gpu=clahe: 2.22412s
+  run 3  A7 8 2 --gpu=all: 2.13293s
+  run 3  A8 4 1 --gpu=clahe: 2.20909s
+  run 3  A8 4 1 --gpu=all: 2.07284s
+  run 3  A8 1 1 --gpu=all: 2.11735s
+  run 4  A0: 4.35972s
+  run 4  A4 8: 2.34653s
+  run 4  A6 --gpu=clahe: 2.81566s
+  run 4  A6 --gpu=all: 2.36385s
+  run 4  A7 8 2 --gpu=clahe: 2.24417s
+  run 4  A7 8 2 --gpu=all: 2.14673s
+  run 4  A8 4 1 --gpu=clahe: 2.22685s
+  run 4  A8 4 1 --gpu=all: 2.0936s
+  run 4  A8 1 1 --gpu=all: 2.12385s
+  run 5  A0: 4.36264s
+  run 5  A4 8: 2.33691s
+  run 5  A6 --gpu=clahe: 2.81213s
+  run 5  A6 --gpu=all: 2.37257s
+  run 5  A7 8 2 --gpu=clahe: 2.21883s
+  run 5  A7 8 2 --gpu=all: 2.13607s
+  run 5  A8 4 1 --gpu=clahe: 2.19944s
+  run 5  A8 4 1 --gpu=all: 2.09774s
+  run 5  A8 1 1 --gpu=all: 2.11049s
+
+algo wk    gpu        median_s     min     max  spread%  speedup  sys_s   faults  rss_MB
+A0   -     -             4.363   4.317   4.380      1.4     1.00   0.06    24570     145
+A4   8     -             2.356   2.337   2.421      3.6     1.85   0.14    58112     275
+A6   -     clahe         2.813   2.786   2.822      1.3     1.55   0.29    29246     232
+A6   -     all           2.373   2.364   2.376      0.5     1.84   0.20    28224     227
+A7   8/2   clahe         2.224   2.219   2.244      1.1     1.96   0.26    52438     320
+A7   8/2   all           2.136   2.129   2.156      1.3     2.04   0.25    43692     285
+A8   4/1   clahe         2.209   2.199   2.227      1.2     1.97   0.26    45908     295
+A8   4/1   all           2.091   2.073   2.098      1.2     2.09   0.24    41804     277
+A8   1/1   all           2.111   2.108   2.124      0.7     2.07   0.23    37109     260
+
+raw data: results/cpu_bench_full_20261207_011529.csv

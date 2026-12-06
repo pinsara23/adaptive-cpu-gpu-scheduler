@@ -1,0 +1,127 @@
+# commit=d8e0587 mode=noenc uncommitted_files=0 governor=powersave profile=performance ac=1 malloc_tune=on build=Release gpu=NVIDIA_GeForce_RTX_3050_Laptop_GPU
+warm-up pass (discarded)...
+  run 1  A0: 2.19942s
+  run 1  A7 4 4 --gpu=all: 0.139783s
+  run 1  A7 8 8 --gpu=all: 0.126238s
+  run 1  A8 1 1 1 --gpu=all: 0.203603s
+  run 1  A8 1 1 2 --gpu=all: 0.138625s
+  run 1  A8 1 1 4 --gpu=all: 0.125841s
+  run 1  A8 1 1 8 --gpu=all: 0.128315s
+  run 1  A8 4 1 1 --gpu=all: 0.198712s
+  run 1  A8 4 1 2 --gpu=all: 0.167892s
+  run 1  A8 4 1 4 --gpu=all: 0.133926s
+  run 1  A8 4 1 8 --gpu=all: 0.126159s
+  run 2  A0: 2.23987s
+  run 2  A7 4 4 --gpu=all: 0.141091s
+  run 2  A7 8 8 --gpu=all: 0.131243s
+  run 2  A8 1 1 1 --gpu=all: 0.199212s
+  run 2  A8 1 1 2 --gpu=all: 0.152492s
+  run 2  A8 1 1 4 --gpu=all: 0.12737s
+  run 2  A8 1 1 8 --gpu=all: 0.126134s
+  run 2  A8 4 1 1 --gpu=all: 0.198452s
+  run 2  A8 4 1 2 --gpu=all: 0.164592s
+  run 2  A8 4 1 4 --gpu=all: 0.133876s
+  run 2  A8 4 1 8 --gpu=all: 0.126727s
+  run 3  A0: 2.23794s
+  run 3  A7 4 4 --gpu=all: 0.140417s
+  run 3  A7 8 8 --gpu=all: 0.131131s
+  run 3  A8 1 1 1 --gpu=all: 0.20141s
+  run 3  A8 1 1 2 --gpu=all: 0.142758s
+  run 3  A8 1 1 4 --gpu=all: 0.12496s
+  run 3  A8 1 1 8 --gpu=all: 0.127975s
+  run 3  A8 4 1 1 --gpu=all: 0.19902s
+  run 3  A8 4 1 2 --gpu=all: 0.164391s
+  run 3  A8 4 1 4 --gpu=all: 0.135053s
+  run 3  A8 4 1 8 --gpu=all: 0.127546s
+  run 4  A0: 2.25644s
+  run 4  A7 4 4 --gpu=all: 0.139893s
+  run 4  A7 8 8 --gpu=all: 0.13338s
+  run 4  A8 1 1 1 --gpu=all: 0.199034s
+  run 4  A8 1 1 2 --gpu=all: 0.143416s
+  run 4  A8 1 1 4 --gpu=all: 0.12637s
+  run 4  A8 1 1 8 --gpu=all: 0.124997s
+  run 4  A8 4 1 1 --gpu=all: 0.197776s
+  run 4  A8 4 1 2 --gpu=all: 0.163291s
+  run 4  A8 4 1 4 --gpu=all: 0.134931s
+  run 4  A8 4 1 8 --gpu=all: 0.12526s
+  run 5  A0: 2.27055s
+  run 5  A7 4 4 --gpu=all: 0.1385s
+  run 5  A7 8 8 --gpu=all: 0.129031s
+  run 5  A8 1 1 1 --gpu=all: 0.199257s
+  run 5  A8 1 1 2 --gpu=all: 0.147874s
+  run 5  A8 1 1 4 --gpu=all: 0.126367s
+  run 5  A8 1 1 8 --gpu=all: 0.12479s
+  run 5  A8 4 1 1 --gpu=all: 0.202877s
+  run 5  A8 4 1 2 --gpu=all: 0.161744s
+  run 5  A8 4 1 4 --gpu=all: 0.13846s
+  run 5  A8 4 1 8 --gpu=all: 0.126999s
+  run 6  A0: 2.25729s
+  run 6  A7 4 4 --gpu=all: 0.137798s
+  run 6  A7 8 8 --gpu=all: 0.125597s
+  run 6  A8 1 1 1 --gpu=all: 0.200523s
+  run 6  A8 1 1 2 --gpu=all: 0.139964s
+  run 6  A8 1 1 4 --gpu=all: 0.132229s
+  run 6  A8 1 1 8 --gpu=all: 0.125052s
+  run 6  A8 4 1 1 --gpu=all: 0.199252s
+  run 6  A8 4 1 2 --gpu=all: 0.158045s
+  run 6  A8 4 1 4 --gpu=all: 0.130179s
+  run 6  A8 4 1 8 --gpu=all: 0.127345s
+  run 7  A0: 2.26065s
+  run 7  A7 4 4 --gpu=all: 0.139043s
+  run 7  A7 8 8 --gpu=all: 0.131646s
+  run 7  A8 1 1 1 --gpu=all: 0.198866s
+  run 7  A8 1 1 2 --gpu=all: 0.151545s
+  run 7  A8 1 1 4 --gpu=all: 0.131394s
+  run 7  A8 1 1 8 --gpu=all: 0.12561s
+  run 7  A8 4 1 1 --gpu=all: 0.20113s
+  run 7  A8 4 1 2 --gpu=all: 0.159836s
+  run 7  A8 4 1 4 --gpu=all: 0.131547s
+  run 7  A8 4 1 8 --gpu=all: 0.126465s
+  run 8  A0: 2.26496s
+  run 8  A7 4 4 --gpu=all: 0.140199s
+  run 8  A7 8 8 --gpu=all: 0.130032s
+  run 8  A8 1 1 1 --gpu=all: 0.202099s
+  run 8  A8 1 1 2 --gpu=all: 0.146899s
+  run 8  A8 1 1 4 --gpu=all: 0.128421s
+  run 8  A8 1 1 8 --gpu=all: 0.126109s
+  run 8  A8 4 1 1 --gpu=all: 0.20171s
+  run 8  A8 4 1 2 --gpu=all: 0.145074s
+  run 8  A8 4 1 4 --gpu=all: 0.134539s
+  run 8  A8 4 1 8 --gpu=all: 0.127344s
+  run 9  A0: 2.26394s
+  run 9  A7 4 4 --gpu=all: 0.142266s
+  run 9  A7 8 8 --gpu=all: 0.131379s
+  run 9  A8 1 1 1 --gpu=all: 0.199109s
+  run 9  A8 1 1 2 --gpu=all: 0.141104s
+  run 9  A8 1 1 4 --gpu=all: 0.125294s
+  run 9  A8 1 1 8 --gpu=all: 0.124453s
+  run 9  A8 4 1 1 --gpu=all: 0.19984s
+  run 9  A8 4 1 2 --gpu=all: 0.144483s
+  run 9  A8 4 1 4 --gpu=all: 0.135178s
+  run 9  A8 4 1 8 --gpu=all: 0.126969s
+  run 10  A0: 2.26611s
+  run 10  A7 4 4 --gpu=all: 0.137071s
+  run 10  A7 8 8 --gpu=all: 0.128933s
+  run 10  A8 1 1 1 --gpu=all: 0.200275s
+  run 10  A8 1 1 2 --gpu=all: 0.148385s
+  run 10  A8 1 1 4 --gpu=all: 0.133107s
+  run 10  A8 1 1 8 --gpu=all: 0.123988s
+  run 10  A8 4 1 1 --gpu=all: 0.203536s
+  run 10  A8 4 1 2 --gpu=all: 0.162839s
+  run 10  A8 4 1 4 --gpu=all: 0.12859s
+  run 10  A8 4 1 8 --gpu=all: 0.126146s
+
+algo wk      gpu        median_s     min     max  spread%  speedup  sys_s   faults  rss_MB
+A0   -       -             2.259   2.199   2.271      3.1     1.00   0.04    22320     136
+A7   4/4     all           0.140   0.137   0.142      3.7    16.15   0.23    34064     247
+A7   8/8     all           0.131   0.126   0.133      6.0    17.30   0.21    35764     254
+A8   1/1/1   all           0.200   0.199   0.204      2.4    11.31   0.20    34342     248
+A8   1/1/2   all           0.145   0.139   0.152      9.6    15.56   0.20    34868     250
+A8   1/1/4   all           0.127   0.125   0.133      6.4    17.81   0.21    35872     255
+A8   1/1/8   all           0.125   0.124   0.128      3.5    18.02   0.21    38079     263
+A8   4/1/1   all           0.200   0.198   0.204      2.9    11.32   0.21    36618     257
+A8   4/1/2   all           0.162   0.144   0.168     14.4    13.92   0.21    37135     259
+A8   4/1/4   all           0.134   0.129   0.138      7.4    16.83   0.21    38328     264
+A8   4/1/8   all           0.127   0.125   0.128      1.8    17.81   0.21    40348     272
+
+raw data: results/cpu_bench_noenc_20261207_020249.csv

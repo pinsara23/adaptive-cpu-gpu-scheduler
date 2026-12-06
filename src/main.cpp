@@ -152,7 +152,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     else if (algo == "BLUR_CHECK" || algo == "GRAY_CHECK" || algo == "FRONT_CHECK" ||
-             algo == "CLAHE_CHECK") {
+             algo == "CLAHE_CHECK" || algo == "ALL_CHECK") {
         int tolerance = (argc > 2) ? stoi(argv[2]) : 0;
         BlockShape block;                                   // default 32x8
         if (argc > 3 && !parse_block_shape(argv[3], block)) {
@@ -162,12 +162,13 @@ int main(int argc, char** argv) {
         if (algo == "BLUR_CHECK") return run_gpu_blur_check(input_path, tolerance, block);
         if (algo == "GRAY_CHECK") return run_gpu_gray_check(input_path, tolerance, block);
         if (algo == "CLAHE_CHECK") return run_gpu_clahe_check(input_path, tolerance, block);
+        if (algo == "ALL_CHECK") return run_gpu_all_check(input_path, tolerance, block);
         return run_gpu_front_check(input_path, tolerance, block);
     }
 #else
     else if (algo == "A6" || algo == "A7" || algo == "A8" ||
              algo == "PCIE_BENCH" || algo == "BLUR_CHECK" || algo == "GRAY_CHECK" || algo == "GPU_STREAM_BENCH" || algo == "FRONT_CHECK" || algo == "GPU_SWEEP" ||
-             algo == "CLAHE_CHECK") {
+             algo == "CLAHE_CHECK" || algo == "ALL_CHECK") {
         cerr << "Error: " << algo << " needs CUDA, but this build has no CUDA support.\n";
         return -1;
     }
@@ -180,7 +181,7 @@ int main(int argc, char** argv) {
     else {
         cerr << "Error: unknown algorithm or command '" << algo << "'\n";
         cerr << "Usage: ./video_pipeline [A0..A8 [--gpu=blur|blurgray|front|clahe] | CUDA_INFO | TOPO | PCIE_BENCH |"
-                " BLUR_CHECK|GRAY_CHECK|FRONT_CHECK|CLAHE_CHECK [tol] [<x>x<y>] | GPU_STREAM_BENCH | GPU_SWEEP ...]"
+                " BLUR_CHECK|GRAY_CHECK|FRONT_CHECK|CLAHE_CHECK|ALL_CHECK [tol] [<x>x<y>] | GPU_STREAM_BENCH | GPU_SWEEP ...]"
                 " [--no-encode]\n";
         return -1;
     }

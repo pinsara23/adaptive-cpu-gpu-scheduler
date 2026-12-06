@@ -40,7 +40,9 @@ struct GpuBlurTimings {
     float  kernel_ms; // CUDA events: both blur passes
     float  d2h_ms;    // CUDA events: device -> host copy
     double wall_ms;   // host clock around run_sync (0 when using enqueue/wait)
-    float  clahe_ms;  // CUDA events: CLAHE LUT + interpolation kernels (Clahe mode; 0 otherwise)
+    float  clahe_ms;  // CUDA events: CLAHE LUT + interpolation kernels (Clahe/All mode; 0 otherwise)
+    float  sobel_ms;  // CUDA events: Sobel + blend kernel (All mode; 0 otherwise)
+    float  sharpen_ms;// CUDA events: sharpen kernel (All mode; 0 otherwise)
 };
 
 // Page-locked (pinned) host memory, owned. Needed for truly asynchronous copies.
@@ -66,7 +68,7 @@ class GpuBlur5 {
 public:
     // Front/Clahe mode: src_width x src_height is the decoded frame size (h_in), width x height
     // the working size the GPU resizes to. Other modes ignore src_* (input = working size).
-    // Clahe mode needs width and height divisible by config::CLAHE_TILES (no CLAHE padding).
+    // Clahe/All mode needs width and height divisible by config::CLAHE_TILES (no CLAHE padding).
     GpuBlur5(int width, int height, int channels, bool own_host_buffers = true,
              GpuMode mode = GpuMode::Blur, int src_width = 0, int src_height = 0);
     ~GpuBlur5();
@@ -92,9 +94,14 @@ public:
     // (width*height*3 bytes) to `host`. Call after wait()/run_sync().
     void download_resized(uint8_t* host);
 
-    // Check helper (Clahe mode only): synchronously copy the gray frame BEFORE CLAHE
+    // Check helper (Clahe/All mode): synchronously copy the gray frame BEFORE CLAHE
     // (width*height bytes) to `host`. Call after wait()/run_sync().
     void download_gray(uint8_t* host);
+
+    // Check helpers (All mode only): synchronously copy the CLAHE output / the Sobel output
+    // (width*height bytes each) to `host`. Call after wait()/run_sync().
+    void download_clahe(uint8_t* host);
+    void download_sobel(uint8_t* host);
 
     // Synchronous: copy in, blur, copy out, wait. Throws std::runtime_error on error.
     GpuBlurTimings run_sync();                                  // own host buffers
@@ -123,15 +130,19 @@ private:
     uint8_t*  d_in_  = nullptr;   // working-size BGR (Front: the resized frame)
     uint16_t* d_tmp_ = nullptr;   // horizontal-pass result, exact (max 16*255)
     uint8_t*  d_out_ = nullptr;   // blur output (BGR or gray); in Clahe mode the CLAHE input
-    uint8_t*  d_clahe_ = nullptr; // Clahe: CLAHE output (W*H), copied to the host
+    uint8_t*  d_clahe_ = nullptr; // Clahe/All: CLAHE output (W*H); Clahe: copied to the host
+    uint8_t*  d_sobel_ = nullptr; // All: Sobel + blend output (W*H)
+    uint8_t*  d_final_ = nullptr; // All: sharpen output = final frame (W*H), copied to the host
     uint8_t*  d_lut_   = nullptr; // Clahe: one 256-entry LUT per tile
     ClaheAxis* d_cx_   = nullptr; // Clahe: per column tile offsets and weights
     ClaheAxis* d_cy_   = nullptr; // Clahe: per row tile offsets and weights
     int   clahe_clip_  = 0;       // Clahe: integer clip limit per histogram bin
     float clahe_scale_ = 0.f;     // Clahe: 255 / tile area (float, as OpenCV)
     CUstream_st* stream_ = nullptr;
-    // ev_: 0 start, 1 after H2D, 2 after resize, 3 after blur(+gray), 4 after CLAHE, 5 after D2H
-    CUevent_st*  ev_[6]  = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+    // ev_: 0 start, 1 after H2D, 2 after resize, 3 after blur(+gray), 4 after CLAHE,
+    //      5 after Sobel, 6 after sharpen, 7 after D2H
+    CUevent_st*  ev_[8]  = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+    void download(const uint8_t* dev, uint8_t* host, const char* who);
     void release() noexcept;
 };
 

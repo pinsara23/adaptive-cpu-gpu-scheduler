@@ -312,6 +312,94 @@ bool clahe_synthetic(int tolerance, BlockShape block) {
     return ok;
 }
 
+// ---- All mode (step 4b) --------------------------------------------------------------
+
+// CPU reference chain and the GPU's intermediates for one frame (all W x H gray).
+struct AllFrames { cv::Mat gray, clahe, sobel, final_out; };
+
+AllFrames cpu_all_chain(const cv::Mat& bgr, int w, int h) {
+    AllFrames c;
+    c.gray = filters::apply_gray(filters::apply_blur(filters::resize_frame(bgr, w, h)));
+    c.clahe = filters::apply_clahe(c.gray);
+    c.sobel = filters::apply_sobel(c.clahe);
+    c.final_out = filters::apply_sharpen(c.sobel);
+    return c;
+}
+
+// gpu.final_out must already hold the GPU output (host_out); the rest is downloaded.
+void download_all(GpuBlur5& g, AllFrames& gpu) {
+    g.download_gray(gpu.gray.data);
+    g.download_clahe(gpu.clahe.data);
+    g.download_sobel(gpu.sobel.data);
+}
+
+struct AllDiffs { DiffStats front, clahe, sobel, sobel_iso, final_out, final_iso; };
+
+AllDiffs all_compare(const AllFrames& cpu, const AllFrames& gpu) {
+    AllDiffs d;
+    d.front.add(cpu.gray, gpu.gray);
+    d.clahe.add(cpu.clahe, gpu.clahe);
+    d.sobel.add(cpu.sobel, gpu.sobel);
+    d.sobel_iso.add(filters::apply_sobel(gpu.clahe), gpu.sobel);
+    d.final_out.add(cpu.final_out, gpu.final_out);
+    d.final_iso.add(filters::apply_sharpen(gpu.sobel), gpu.final_out);
+    return d;
+}
+
+int all_max(const AllDiffs& d) {
+    return std::max({d.front.max_abs, d.clahe.max_abs, d.sobel.max_abs, d.sobel_iso.max_abs,
+                     d.final_out.max_abs, d.final_iso.max_abs});
+}
+
+// Print the first differing values of the earliest stage that fails.
+void print_all_first_diffs(const AllFrames& cpu, const AllFrames& gpu, const AllDiffs& d, int tol) {
+    if (d.front.max_abs > tol)          { std::printf("    stage front:\n"); print_first_diffs(cpu.gray, gpu.gray, 5); }
+    else if (d.clahe.max_abs > tol)     { std::printf("    stage clahe:\n"); print_first_diffs(cpu.clahe, gpu.clahe, 5); }
+    else if (d.sobel.max_abs > tol)     { std::printf("    stage sobel:\n"); print_first_diffs(cpu.sobel, gpu.sobel, 5); }
+    else                                { std::printf("    stage final:\n"); print_first_diffs(cpu.final_out, gpu.final_out, 5); }
+}
+
+AllFrames make_gpu_frames(cv::Size sz, uint8_t* host_out) {
+    AllFrames g;
+    g.gray.create(sz, CV_8UC1);
+    g.clahe.create(sz, CV_8UC1);
+    g.sobel.create(sz, CV_8UC1);
+    g.final_out = cv::Mat(sz, CV_8UC1, host_out);   // pinned GPU output, wrapped
+    return g;
+}
+
+bool all_synthetic(int tolerance, BlockShape block) {
+    struct Case { cv::Size src, dst; };
+    // Same size pairs as CLAHE_CHECK (dst divisible by the 8x8 CLAHE grid).
+    const Case cases[] = {{{768, 432}, {1280, 720}},  {{37, 23}, {64, 48}},
+                          {{100, 60}, {160, 96}},     {{1280, 720}, {768, 432}},
+                          {{1152, 648}, {1920, 1080}}};
+    const Content contents[] = {Content::Uniform, Content::Constant, Content::Dark, Content::Binary};
+    cv::RNG rng(12345);
+    bool ok = true;
+    for (const Case& cs : cases) {
+        GpuBlur5 g(cs.dst.width, cs.dst.height, 3, true, GpuMode::All, cs.src.width, cs.src.height);
+        g.set_block(block);
+        cv::Mat in(cs.src, CV_8UC3, g.host_in());   // header over pinned memory
+        AllFrames gpu = make_gpu_frames(cs.dst, g.host_out());
+        for (Content c : contents) {
+            fill_content(in, c, rng);
+            g.run_sync();
+            download_all(g, gpu);
+            const AllFrames cpu = cpu_all_chain(in, cs.dst.width, cs.dst.height);
+            const AllDiffs d = all_compare(cpu, gpu);
+            const bool pass = all_max(d) <= tolerance;
+            std::printf("  synthetic %4dx%-4d -> %4dx%-4d %-8s front=%d clahe=%d sobel=%d/%d final=%d/%d"
+                        " (max, chain/isolated)  %s\n",
+                        cs.src.width, cs.src.height, cs.dst.width, cs.dst.height, content_name(c),
+                        d.front.max_abs, d.clahe.max_abs, d.sobel.max_abs, d.sobel_iso.max_abs,
+                        d.final_out.max_abs, d.final_iso.max_abs, pass ? "ok" : "FAIL");
+            if (!pass) { print_all_first_diffs(cpu, gpu, d, tolerance); ok = false; }
+        }
+    }
+    return ok;
+}
+
 }  // namespace
 
 int run_gpu_blur_check(const std::string& input_path, int tolerance, BlockShape block) {
@@ -500,6 +588,109 @@ int run_gpu_clahe_check(const std::string& input_path, int tolerance, BlockShape
         return ok ? 0 : 1;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "CLAHE_CHECK error: %s\n", e.what());
+        return 2;
+    }
+}
+
+int run_gpu_all_check(const std::string& input_path, int tolerance, BlockShape block) {
+    try {
+        std::printf("GPU all check: resize -> blur -> gray -> CLAHE -> Sobel -> sharpen on the GPU\n"
+                    "(pass rule: max abs diff <= %d at every stage boundary, chain and isolated;"
+                    " block %dx%d; the CLAHE LUT kernel always uses 256-thread blocks)\n",
+                    tolerance, block.x, block.y);
+        std::printf("[1] Synthetic images (BGR in; 4 contents per size)\n");
+        const bool synth_ok = all_synthetic(tolerance, block);
+
+        const int W = config::TARGET_WIDTH, H = config::TARGET_HEIGHT;
+        cv::VideoCapture cap(input_path);
+        cv::Mat frame;
+        if (!cap.isOpened() || !cap.read(frame) || frame.empty()) {
+            std::fprintf(stderr, "Error: cannot read %s\n", input_path.c_str());
+            return 2;
+        }
+        const cv::Size src = frame.size();
+        std::printf("[2] Video frames: %s, %dx%d decoded -> %dx%d on the GPU\n", input_path.c_str(),
+                    src.width, src.height, W, H);
+
+        GpuBlur5 g(W, H, 3, true, GpuMode::All, src.width, src.height);
+        g.set_block(block);
+        AllFrames gpu = make_gpu_frames({W, H}, g.host_out());
+
+        AllDiffs total;
+        std::vector<double> cpu_ms, cpu_tail_ms, h2d_ms, rs_ms, kern_ms, clahe_ms, sobel_ms, sharpen_ms,
+                            d2h_ms, wall_ms;
+        int frames = 0, failing_frames = 0;
+        do {
+            CV_Assert(frame.type() == CV_8UC3 && frame.size() == src && frame.isContinuous());
+            std::memcpy(g.host_in(), frame.data, g.in_bytes());   // decoded frame -> pinned input
+
+            const auto c0 = std::chrono::steady_clock::now();
+            const AllFrames cpu = cpu_all_chain(frame, W, H);
+            const auto c1 = std::chrono::steady_clock::now();
+            const GpuBlurTimings t = g.run_sync();
+            download_all(g, gpu);   // check only; not part of the timings
+
+            const AllDiffs d = all_compare(cpu, gpu);
+            if (all_max(d) > tolerance) {
+                if (failing_frames == 0) {
+                    std::printf("  first failing frame: %d (front=%d clahe=%d sobel=%d/%d final=%d/%d)\n",
+                                frames, d.front.max_abs, d.clahe.max_abs, d.sobel.max_abs,
+                                d.sobel_iso.max_abs, d.final_out.max_abs, d.final_iso.max_abs);
+                    print_all_first_diffs(cpu, gpu, d, tolerance);
+                }
+                ++failing_frames;
+            }
+            total.front.merge(d.front);         total.clahe.merge(d.clahe);
+            total.sobel.merge(d.sobel);         total.sobel_iso.merge(d.sobel_iso);
+            total.final_out.merge(d.final_out); total.final_iso.merge(d.final_iso);
+
+            // CPU time of Sobel + sharpen alone, for comparison with the two new kernels.
+            const auto s0 = std::chrono::steady_clock::now();
+            const cv::Mat tail = filters::apply_sharpen(filters::apply_sobel(cpu.clahe));
+            const auto s1 = std::chrono::steady_clock::now();
+            CV_Assert(tail.size() == cpu.final_out.size());
+
+            cpu_ms.push_back(std::chrono::duration<double, std::milli>(c1 - c0).count());
+            cpu_tail_ms.push_back(std::chrono::duration<double, std::milli>(s1 - s0).count());
+            h2d_ms.push_back(t.h2d_ms);       rs_ms.push_back(t.resize_ms);
+            kern_ms.push_back(t.kernel_ms);   clahe_ms.push_back(t.clahe_ms);
+            sobel_ms.push_back(t.sobel_ms);   sharpen_ms.push_back(t.sharpen_ms);
+            d2h_ms.push_back(t.d2h_ms);       wall_ms.push_back(t.wall_ms);
+            ++frames;
+        } while (cap.read(frame) && !frame.empty());
+
+        auto stats = [](const char* name, const DiffStats& d) {
+            std::printf("  %-15s max abs diff %d, differing %lld / %lld (%.6f%%)\n",
+                        name, d.max_abs, d.differing, d.elements,
+                        d.elements ? 100.0 * d.differing / d.elements : 0.0);
+        };
+        const bool video_ok = frames > 0 && failing_frames == 0;
+        std::printf("  frames compared:      %d (container says %d)\n", frames,
+                    static_cast<int>(cap.get(cv::CAP_PROP_FRAME_COUNT)));
+        stats("front:", total.front);
+        stats("clahe:", total.clahe);
+        stats("sobel:", total.sobel);
+        stats("sobel isolated:", total.sobel_iso);
+        stats("final:", total.final_out);
+        stats("final isolated:", total.final_iso);
+        std::printf("  failing frames:       %d\n", failing_frames);
+        std::printf("[3] Per-frame medians (GPU parts = CUDA events; GPU wall = host clock)\n");
+        std::printf("  CPU whole chain:      %.3f ms (1 thread)\n", median(cpu_ms));
+        std::printf("  CPU Sobel+sharpen:    %.3f ms (1 thread)\n", median(cpu_tail_ms));
+        std::printf("  GPU H2D:              %.3f ms\n", median(h2d_ms));
+        std::printf("  GPU resize kernel:    %.3f ms\n", median(rs_ms));
+        std::printf("  GPU blur+gray kernels:%.3f ms\n", median(kern_ms));
+        std::printf("  GPU CLAHE kernels:    %.3f ms\n", median(clahe_ms));
+        std::printf("  GPU Sobel kernel:     %.3f ms\n", median(sobel_ms));
+        std::printf("  GPU sharpen kernel:   %.3f ms\n", median(sharpen_ms));
+        std::printf("  GPU D2H:              %.3f ms\n", median(d2h_ms));
+        std::printf("  GPU wall total:       %.3f ms\n", median(wall_ms));
+
+        const bool ok = synth_ok && video_ok;
+        std::printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 1;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "ALL_CHECK error: %s\n", e.what());
         return 2;
     }
 }

@@ -7,7 +7,9 @@
 //   BlurGray: resized BGR -> blur -> BGR2GRAY -> gray (step 2a; --gpu=blurgray)
 //   Front:    decoded BGR -> resize -> blur -> BGR2GRAY -> gray (step 2b; --gpu=front)
 //   Clahe:    decoded BGR -> resize -> blur -> BGR2GRAY -> CLAHE -> gray (step 4a; --gpu=clahe)
-enum class GpuMode { Blur, BlurGray, Front, Clahe };
+//   All:      decoded BGR -> resize -> blur -> BGR2GRAY -> CLAHE -> Sobel -> sharpen -> final
+//             frame (step 4b; selectable with --gpu=all from step 4b.2, checks only until then)
+enum class GpuMode { Blur, BlurGray, Front, Clahe, All };
 
 inline const char* gpu_mode_name(GpuMode m) {
     switch (m) {
@@ -15,6 +17,7 @@ inline const char* gpu_mode_name(GpuMode m) {
         case GpuMode::BlurGray: return "blurgray";
         case GpuMode::Front:    return "front";
         case GpuMode::Clahe:    return "clahe";
+        case GpuMode::All:      return "all";
     }
     return "?";
 }
@@ -34,7 +37,12 @@ inline bool parse_gpu_mode(const std::string& s, GpuMode& out) {
 inline int gpu_out_channels(GpuMode m) { return m == GpuMode::Blur ? 3 : 1; }
 
 // True if the GPU input is the decoded frame and the GPU resizes (Front and later modes).
-inline bool gpu_mode_resizes(GpuMode m) { return m == GpuMode::Front || m == GpuMode::Clahe; }
+inline bool gpu_mode_resizes(GpuMode m) {
+    return m == GpuMode::Front || m == GpuMode::Clahe || m == GpuMode::All;
+}
 
-// True if the GPU runs CLAHE (the CPU tail then starts at Sobel).
-inline bool gpu_mode_clahe(GpuMode m) { return m == GpuMode::Clahe; }
+// True if the GPU runs CLAHE (Clahe and All).
+inline bool gpu_mode_clahe(GpuMode m) { return m == GpuMode::Clahe || m == GpuMode::All; }
+
+// True if the GPU runs every stage (Sobel and sharpen too); the GPU output is the final frame.
+inline bool gpu_mode_all(GpuMode m) { return m == GpuMode::All; }

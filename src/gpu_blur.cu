@@ -9,6 +9,7 @@
 #include <cstring>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <vector>
 #include <cmath>
 
@@ -238,6 +239,45 @@ __global__ void clahe_interp(const uint8_t* __restrict__ gray, uint8_t* __restri
     dst[i] = static_cast<uint8_t>(min(max(__float2int_rn(res), 0), 255));   // = cvRound
 }
 
+// ---- Sobel + sharpen (step 4b), equal to filters::apply_sobel / apply_sharpen on this build
+// (tools/tail_probe.cpp, Finding 38). Both are exact integer maths; borders REFLECT_101.
+
+// Sobel 3x3: gx = [-1 0 1; -2 0 2; -1 0 1], gy = [-1 -2 -1; 0 0 0; 1 2 1] (CV_16S, exact),
+// convertScaleAbs = min(|g|, 255), addWeighted(0.5, 0.5) = (a + b) / 2 rounded half to even
+// (exhaustively verified). Without saturation a + b is always even; a .5 case needs a
+// saturated gradient (Finding 38).
+__global__ void sobel_blend(const uint8_t* __restrict__ src, uint8_t* __restrict__ dst,
+                            int width, int height) {
+    const int x = blockIdx.x * blockDim.x + threadIdx.x;
+    const int y = blockIdx.y * blockDim.y + threadIdx.y;
+    if (x >= width || y >= height) return;
+
+    const uint8_t* u = src + static_cast<size_t>(reflect101(y - 1, height)) * width;
+    const uint8_t* c = src + static_cast<size_t>(y) * width;
+    const uint8_t* d = src + static_cast<size_t>(reflect101(y + 1, height)) * width;
+    const int xl = reflect101(x - 1, width), xr = reflect101(x + 1, width);
+
+    const int gx = (u[xr] - u[xl]) + 2 * (c[xr] - c[xl]) + (d[xr] - d[xl]);
+    const int gy = (d[xl] + 2 * d[x] + d[xr]) - (u[xl] + 2 * u[x] + u[xr]);
+    const int s = min(abs(gx), 255) + min(abs(gy), 255);
+    const int q = s >> 1;
+    dst[static_cast<size_t>(y) * width + x] = static_cast<uint8_t>(q + (s & q & 1));   // half to even
+}
+
+// Sharpen: filter2D with [0 -1 0; -1 5 -1; 0 -1 0]; integer sum, saturate to 0..255.
+__global__ void sharpen3(const uint8_t* __restrict__ src, uint8_t* __restrict__ dst,
+                         int width, int height) {
+    const int x = blockIdx.x * blockDim.x + threadIdx.x;
+    const int y = blockIdx.y * blockDim.y + threadIdx.y;
+    if (x >= width || y >= height) return;
+
+    const uint8_t* u = src + static_cast<size_t>(reflect101(y - 1, height)) * width;
+    const uint8_t* c = src + static_cast<size_t>(y) * width;
+    const uint8_t* d = src + static_cast<size_t>(reflect101(y + 1, height)) * width;
+    const int v = 5 * c[x] - u[x] - d[x] - c[reflect101(x - 1, width)] - c[reflect101(x + 1, width)];
+    dst[static_cast<size_t>(y) * width + x] = static_cast<uint8_t>(min(max(v, 0), 255));
+}
+
 namespace {
 // Host: CLAHE table for one axis of n pixels split into `tiles` tiles, with OpenCV's float
 // maths: t = i * (1.0f / tile) - 0.5f, t1 = floor(t), w = t - t1, w1 = 1 - w, tile indices
@@ -314,7 +354,7 @@ GpuBlur5::GpuBlur5(int width, int height, int channels, bool own_host_buffers, G
     if (gpu_mode_resizes(mode) && (src_width < 1 || src_height < 1))
         throw std::invalid_argument("GpuBlur5: Front/Clahe mode needs the decoded frame size");
     if (gpu_mode_clahe(mode) && (width % config::CLAHE_TILES || height % config::CLAHE_TILES))
-        throw std::invalid_argument("GpuBlur5: Clahe mode needs width and height divisible by "
+        throw std::invalid_argument("GpuBlur5: Clahe/All mode needs width and height divisible by "
                                     "the CLAHE tile count (no CLAHE padding)");
     try {
         if (own_host_buffers) {
@@ -346,6 +386,10 @@ GpuBlur5::GpuBlur5(int width, int height, int channels, bool own_host_buffers, G
             CUDA_CHECK(cudaMalloc(&d_cy_, cy.size() * sizeof(ClaheAxis)));
             CUDA_CHECK(cudaMemcpy(d_cx_, cx.data(), cx.size() * sizeof(ClaheAxis), cudaMemcpyHostToDevice));
             CUDA_CHECK(cudaMemcpy(d_cy_, cy.data(), cy.size() * sizeof(ClaheAxis), cudaMemcpyHostToDevice));
+        }
+        if (gpu_mode_all(mode)) {
+            CUDA_CHECK(cudaMalloc(&d_sobel_, out_bytes_));
+            CUDA_CHECK(cudaMalloc(&d_final_, out_bytes_));
         }
         CUDA_CHECK(cudaStreamCreateWithFlags(&stream_, cudaStreamNonBlocking));
         for (auto& e : ev_) CUDA_CHECK(cudaEventCreate(&e));
@@ -384,6 +428,9 @@ void GpuBlur5::release() noexcept {
     if (d_lut_)   CUDA_WARN(cudaFree(d_lut_));
     if (d_clahe_) CUDA_WARN(cudaFree(d_clahe_));
     d_cy_ = nullptr; d_cx_ = nullptr; d_lut_ = nullptr; d_clahe_ = nullptr;
+    if (d_final_) CUDA_WARN(cudaFree(d_final_));
+    if (d_sobel_) CUDA_WARN(cudaFree(d_sobel_));
+    d_final_ = nullptr; d_sobel_ = nullptr;
 }
 
 void GpuBlur5::enqueue(const uint8_t* h_in, uint8_t* h_out) {
@@ -426,8 +473,19 @@ void GpuBlur5::enqueue(const uint8_t* h_in, uint8_t* h_out) {
         d_final = d_clahe_;
     }
     CUDA_CHECK(cudaEventRecord(ev_[4], stream_));   // CLAHE time = ev3 -> ev4 (0 without Clahe)
+    if (gpu_mode_all(mode_)) {
+        sobel_blend<<<grid, block, 0, stream_>>>(d_clahe_, d_sobel_, width_, height_);
+        CUDA_CHECK(cudaGetLastError());
+    }
+    CUDA_CHECK(cudaEventRecord(ev_[5], stream_));   // Sobel time = ev4 -> ev5 (0 without All)
+    if (gpu_mode_all(mode_)) {
+        sharpen3<<<grid, block, 0, stream_>>>(d_sobel_, d_final_, width_, height_);
+        CUDA_CHECK(cudaGetLastError());
+        d_final = d_final_;
+    }
+    CUDA_CHECK(cudaEventRecord(ev_[6], stream_));   // sharpen time = ev5 -> ev6 (0 without All)
     CUDA_CHECK(cudaMemcpyAsync(h_out, d_final, out_bytes_, cudaMemcpyDeviceToHost, stream_));
-    CUDA_CHECK(cudaEventRecord(ev_[5], stream_));
+    CUDA_CHECK(cudaEventRecord(ev_[7], stream_));
 }
 
 GpuBlurTimings GpuBlur5::wait() {
@@ -437,7 +495,9 @@ GpuBlurTimings GpuBlur5::wait() {
     CUDA_CHECK(cudaEventElapsedTime(&t.resize_ms, ev_[1], ev_[2]));
     CUDA_CHECK(cudaEventElapsedTime(&t.kernel_ms, ev_[2], ev_[3]));
     CUDA_CHECK(cudaEventElapsedTime(&t.clahe_ms,  ev_[3], ev_[4]));
-    CUDA_CHECK(cudaEventElapsedTime(&t.d2h_ms,    ev_[4], ev_[5]));
+    CUDA_CHECK(cudaEventElapsedTime(&t.sobel_ms,  ev_[4], ev_[5]));
+    CUDA_CHECK(cudaEventElapsedTime(&t.sharpen_ms, ev_[5], ev_[6]));
+    CUDA_CHECK(cudaEventElapsedTime(&t.d2h_ms,    ev_[6], ev_[7]));
     return t;
 }
 
@@ -448,11 +508,25 @@ void GpuBlur5::download_resized(uint8_t* host) {
     CUDA_CHECK(cudaStreamSynchronize(stream_));
 }
 
-void GpuBlur5::download_gray(uint8_t* host) {
-    if (!gpu_mode_clahe(mode_)) throw std::logic_error("download_gray: Clahe mode only");
-    if (!host) throw std::invalid_argument("download_gray: null host buffer");
-    CUDA_CHECK(cudaMemcpyAsync(host, d_out_, out_bytes_, cudaMemcpyDeviceToHost, stream_));
+void GpuBlur5::download(const uint8_t* dev, uint8_t* host, const char* who) {
+    if (!host) throw std::invalid_argument(std::string(who) + ": null host buffer");
+    CUDA_CHECK(cudaMemcpyAsync(host, dev, out_bytes_, cudaMemcpyDeviceToHost, stream_));
     CUDA_CHECK(cudaStreamSynchronize(stream_));
+}
+
+void GpuBlur5::download_gray(uint8_t* host) {
+    if (!gpu_mode_clahe(mode_)) throw std::logic_error("download_gray: Clahe/All mode only");
+    download(d_out_, host, "download_gray");
+}
+
+void GpuBlur5::download_clahe(uint8_t* host) {
+    if (!gpu_mode_all(mode_)) throw std::logic_error("download_clahe: All mode only");
+    download(d_clahe_, host, "download_clahe");
+}
+
+void GpuBlur5::download_sobel(uint8_t* host) {
+    if (!gpu_mode_all(mode_)) throw std::logic_error("download_sobel: All mode only");
+    download(d_sobel_, host, "download_sobel");
 }
 
 GpuBlurTimings GpuBlur5::run_sync(const uint8_t* h_in, uint8_t* h_out) {

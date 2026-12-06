@@ -21,3 +21,9 @@ int run_gpu_front_check(const std::string& input_path, int tolerance, BlockShape
 // (2) the GPU CLAHE output vs the CPU chain (front + apply_clahe), and (3) stage-isolated:
 // apply_clahe applied to the GPU's own gray vs the GPU CLAHE output. Same return codes.
 int run_gpu_clahe_check(const std::string& input_path, int tolerance, BlockShape block = {});
+
+// GPU step 4b: All mode (every stage on the GPU). Per stage boundary on synthetic
+// sizes/contents and every video frame: front (gray), clahe, sobel and final vs the CPU
+// chain, plus stage-isolated Sobel (apply_sobel on the GPU's CLAHE output) and sharpen
+// (apply_sharpen on the GPU's Sobel output). Same return codes.
+int run_gpu_all_check(const std::string& input_path, int tolerance, BlockShape block = {});

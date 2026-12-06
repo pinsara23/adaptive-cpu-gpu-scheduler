@@ -3,6 +3,9 @@
 # Usage (from repo root): bash scripts/bench_cpu.sh [repeats=5] [workers=4]
 # Env: MODE=full|noenc  EXPECTED=377  HPC_NO_MALLOC_TUNE=1 (default allocator)
 #      GPU=0 (skip GPU algorithms)  ONLY="A0;A4 4;A7 4 2" (run only these specs, ';'-separated)
+# CSV column "workers" = all numeric spec arguments joined with '/' (A4 8 -> 8, A7 4 2 -> 4/2,
+# A8 4 1 8 -> 4/1/8 = T/R/S; "-" if none). A8 specs without S run at the default S=2 and are
+# labelled T/R (as in older CSVs).
 set -u
 REPEATS=${1:-5}
 W=${2:-4}
@@ -38,7 +41,7 @@ gpu=none
 echo "# commit=$commit mode=$MODE uncommitted_files=$dirty governor=$gov profile=$prof ac=${ac:-na} malloc_tune=$tune build=$btype gpu=${gpu:-na}" | tee "$OUT"
 echo "algo,workers,gpu,run,total_s,sys_s,faults,maxrss_kb" >> "$OUT"
 
-run_one() {   # args: spec words (algo [workers] [slots]) -> prints: total frames sys faults rss emitted
+run_one() {   # args: spec words (algo [numbers...] [--flags]) -> prints: total frames sys faults rss emitted
   local out total frames sys faults rss emitted
   out=$(cd build && /usr/bin/time -o "$TMP" -f "%S %R %M" ./video_pipeline "$@" $EXTRA 2>>/tmp/bench_err.log)
   total=$(echo "$out"   | awk '/^Total Time:/     {print $3}')
@@ -57,8 +60,9 @@ for r in $(seq 1 "$REPEATS"); do
     for x in $spec; do
       case $x in --gpu=*) gm=${x#--gpu=} ;; --*) ;; *) nums+=("$x") ;; esac
     done
-    a=${nums[0]}; w=${nums[1]:-}; s=${nums[2]:-}
-    label="${w:--}${s:+/$s}"
+    a=${nums[0]}
+    label=$(IFS=/; echo "${nums[*]:1}")    # every numeric argument, '/'-separated
+    label=${label:--}
     read -r total frames sys faults rss emitted < <(run_one $spec)
     if [ -z "$total" ] || [ "$frames" != "$EXPECTED" ] || [ "$emitted" != "$EXPECTED" ]; then
       echo "FAIL: $spec run $r (total='$total' frames='$frames', expected $EXPECTED). See /tmp/bench_err.log"
@@ -77,12 +81,12 @@ rows = list(csv.DictReader(l for l in open(sys.argv[1]) if not l.startswith('#')
 g = OrderedDict()
 for r in rows: g.setdefault((r['algo'], r['workers'], r.get('gpu', '-')), []).append(r)
 base = None
-print(f"\n{'algo':<5}{'wk':<6}{'gpu':<10}{'median_s':>9}{'min':>8}{'max':>8}{'spread%':>9}{'speedup':>9}{'sys_s':>7}{'faults':>9}{'rss_MB':>8}")
+print(f"\n{'algo':<5}{'wk':<8}{'gpu':<10}{'median_s':>9}{'min':>8}{'max':>8}{'spread%':>9}{'speedup':>9}{'sys_s':>7}{'faults':>9}{'rss_MB':>8}")
 for (a, w, gm), rs in g.items():
     t = [float(r['total_s']) for r in rs]
     med = st.median(t)
     base = base or med
-    print(f"{a:<5}{w:<6}{gm:<10}{med:9.3f}{min(t):8.3f}{max(t):8.3f}{(max(t)-min(t))/med*100:9.1f}{base/med:9.2f}"
+    print(f"{a:<5}{w:<8}{gm:<10}{med:9.3f}{min(t):8.3f}{max(t):8.3f}{(max(t)-min(t))/med*100:9.1f}{base/med:9.2f}"
           f"{st.median(float(r['sys_s']) for r in rs):7.2f}"
           f"{st.median(int(r['faults']) for r in rs):9.0f}"
           f"{st.median(int(r['maxrss_kb']) for r in rs)/1024:8.0f}")

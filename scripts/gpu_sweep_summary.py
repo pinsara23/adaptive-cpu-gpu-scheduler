@@ -7,17 +7,25 @@ Prints markdown tables. Per configuration, statistics are over the repeats: uppe
 (same as the C++ code), min and max. Reporting rule (fixed before measuring): A is faster
 than B only if A's max < B's min (non-overlapping ranges); a parameter is SENSITIVE in a
 cell if, in addition, B/A >= threshold.
+Works with the 26-column (pre-study) and 30-column (clahe/all re-run) CSV layouts.
 """
 import argparse
 import csv
 from collections import defaultdict
 
-MODE_ORDER = {"blur": 0, "blurgray": 1, "front": 2}
+MODE_ORDER = {"blur": 0, "blurgray": 1, "front": 2, "clahe": 3, "all": 4}
+KERNEL_COLS = ("resize_med", "kern_med", "clahe_med", "sobel_med", "sharpen_med")
 
 
 def med(values):
     s = sorted(values)
     return s[len(s) // 2]
+
+
+def fnum(row, key):
+    """Float value of a column; missing column (older CSV) or empty cell -> 0."""
+    v = row.get(key)
+    return float(v) if v not in (None, "") else 0.0
 
 
 class Series:
@@ -35,8 +43,9 @@ class Cell:
 
     def add(self, row):
         self.mpf.v.append(float(row["ms_per_frame"]))
-        # GPU kernel time per frame (CUDA events): resize (front only) + blur/gray kernels
-        self.kern.v.append(float(row["resize_med"]) + float(row["kern_med"]))
+        # GPU kernel time per frame (CUDA events): resize + blur/gray + CLAHE + Sobel + sharpen
+        # (columns a mode does not use are ~0; absent in older CSVs -> 0)
+        self.kern.v.append(sum(fnum(row, k) for k in KERNEL_COLS))
         self.exact = self.exact and row["exact"] == "1"
 
 
@@ -161,6 +170,21 @@ def main():
                 cols.append(f"{c.mpf.m():.4f} ({base / c.mpf.m():.2f}x)" if base else
                             f"{c.mpf.m():.4f}")
         print(f"| {mode} | {w}x{h} | " + " | ".join(cols) + " |")
+
+    print(f"\n## 3b. S tied with the best S at {dB} (best not faster with non-overlapping ranges),"
+          f" smallest tied S, and best ms/frame / S=1 kernel time (~1 = kernel-bound)\n")
+    print("| mode | res | best S | tied S | smallest tied S | best / S=1 kernel ms |")
+    print("|---|---|---|---|---|---|")
+    for (mode, w, h), g in groups:
+        cells = g["cells"]
+        cand = [(s, dB) for s in all_s if (s, dB) in cells]
+        if not cand:
+            continue
+        b = min(cand, key=lambda c: cells[c].mpf.m())
+        tied = [c[0] for c in cand if not faster(cells[b].mpf, cells[c].mpf)]
+        k1 = cells[(1, dB)].kern.m() if (1, dB) in cells else 0.0
+        kr = f"{cells[b].mpf.m() / k1:.2f}" if k1 > 0 else "-"
+        print(f"| {mode} | {w}x{h} | {b[0]} | {','.join(map(str, tied))} | {min(tied)} | {kr} |")
 
     def block_table(title, s, attr):
         print(f"\n## {title}\n")

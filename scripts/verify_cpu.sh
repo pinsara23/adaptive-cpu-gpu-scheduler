@@ -4,10 +4,16 @@
 # CUDA builds: 51 checks = 45 loop entries (7 CPU + 5 GPU modes x 7 + 3 A8 run-time S runs)
 #              + 6 zero-slack A8 stress runs (one per GPU mode + one with S=8).
 # Usage (from repo root): bash scripts/verify_cpu.sh
+# Env (optional): INPUT=<video, relative to build/ or absolute> (passed as --input=),
+#                 REF=<reference md5 list> (default ~/hpc_ref/A0_ref.md5; must match INPUT),
+#                 ONLY="A0;A8 4 1 8 --gpu=all" (run only these specs; skips the stress runs)
 set -u
-REF="$HOME/hpc_ref/A0_ref.md5"
+REF="${REF:-$HOME/hpc_ref/A0_ref.md5}"
+EXTRA=()
+[ -n "${INPUT:-}" ] && EXTRA=("--input=$INPUT")
 md5_of() { ffmpeg -loglevel error -i "$1" -f framemd5 - | grep -v '^#' | awk -F, '{print $NF}'; }
 
+[ -f "$REF" ] || { echo "reference not found: $REF"; exit 1; }
 cd build || exit 1
 specs=("A0" "A1" "A2 1" "A2 2" "A3 4" "A4 4" "A5 4")
 has_cuda=1
@@ -27,6 +33,10 @@ else
           # A8 run-time stream count S (A8 T R S): S=1, S=8, and S=4 in blur mode (largest buffers)
           "A8 1 1 1 --gpu=all" "A8 4 1 8 --gpu=all" "A8 6 1 4")
 fi
+if [ -n "${ONLY:-}" ]; then
+  IFS=';' read -ra specs <<< "$ONLY"
+fi
+echo "reference: $REF ($(wc -l < "$REF") frames)  input: ${INPUT:-default}"
 
 fail=0
 check() {   # args: label log algo
@@ -41,24 +51,24 @@ check() {   # args: label log algo
 
 for spec in "${specs[@]}"; do
   set -- $spec
-  ./video_pipeline "$@" > "/tmp/run_$1.log" 2>&1
+  ./video_pipeline "$@" "${EXTRA[@]}" > "/tmp/run_$1.log" 2>&1
   check "$spec" "/tmp/run_$1.log" "$1"
 done
 
 # A8 stress case: no spare pinned pairs (K = R + S + T), maximum buffer reuse.
-if [ "$has_cuda" = 1 ]; then
-  HPC_A8_SLACK=0 ./video_pipeline A8 8 2 > /tmp/run_A8_stress.log 2>&1
+if [ "$has_cuda" = 1 ] && [ -z "${ONLY:-}" ]; then
+  HPC_A8_SLACK=0 ./video_pipeline A8 8 2 "${EXTRA[@]}" > /tmp/run_A8_stress.log 2>&1
   check "A8 8 2 (HPC_A8_SLACK=0)" /tmp/run_A8_stress.log A8
-  HPC_A8_SLACK=0 ./video_pipeline A8 8 2 --gpu=blurgray > /tmp/run_A8_stress.log 2>&1
+  HPC_A8_SLACK=0 ./video_pipeline A8 8 2 --gpu=blurgray "${EXTRA[@]}" > /tmp/run_A8_stress.log 2>&1
   check "A8 8 2 --gpu=blurgray (HPC_A8_SLACK=0)" /tmp/run_A8_stress.log A8
-  HPC_A8_SLACK=0 ./video_pipeline A8 8 2 --gpu=front > /tmp/run_A8_stress.log 2>&1
+  HPC_A8_SLACK=0 ./video_pipeline A8 8 2 --gpu=front "${EXTRA[@]}" > /tmp/run_A8_stress.log 2>&1
   check "A8 8 2 --gpu=front (HPC_A8_SLACK=0)" /tmp/run_A8_stress.log A8
-  HPC_A8_SLACK=0 ./video_pipeline A8 8 2 --gpu=clahe > /tmp/run_A8_stress.log 2>&1
+  HPC_A8_SLACK=0 ./video_pipeline A8 8 2 --gpu=clahe "${EXTRA[@]}" > /tmp/run_A8_stress.log 2>&1
   check "A8 8 2 --gpu=clahe (HPC_A8_SLACK=0)" /tmp/run_A8_stress.log A8
-  HPC_A8_SLACK=0 ./video_pipeline A8 8 2 --gpu=all > /tmp/run_A8_stress.log 2>&1
+  HPC_A8_SLACK=0 ./video_pipeline A8 8 2 --gpu=all "${EXTRA[@]}" > /tmp/run_A8_stress.log 2>&1
   check "A8 8 2 --gpu=all (HPC_A8_SLACK=0)" /tmp/run_A8_stress.log A8
   # Run-time S stress: 8 frames in flight with K = 2 + 8 + 8 = 18 pairs exactly.
-  HPC_A8_SLACK=0 ./video_pipeline A8 8 2 8 --gpu=all > /tmp/run_A8_stress.log 2>&1
+  HPC_A8_SLACK=0 ./video_pipeline A8 8 2 8 --gpu=all "${EXTRA[@]}" > /tmp/run_A8_stress.log 2>&1
   check "A8 8 2 8 --gpu=all (HPC_A8_SLACK=0)" /tmp/run_A8_stress.log A8
 fi
 exit $fail

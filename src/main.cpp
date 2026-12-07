@@ -33,6 +33,8 @@ int main(int argc, char** argv) {
 
     configure_allocator();
 
+    string input_path = "../videos/input.mp4";   // default input; --input=<path> overrides
+
     // Flags may appear anywhere; everything else stays positional (argv[1] = algorithm).
     int out = 1;
     for (int i = 1; i < argc; ++i) {
@@ -42,6 +44,13 @@ int main(int argc, char** argv) {
             if (!parse_gpu_mode(a.substr(6), config::gpu_mode)) {
                 cerr << "Error: unknown GPU mode '" << a.substr(6) << "' (use one of: "
                      << gpu_mode_choices() << ")\n";
+                return -1;
+            }
+        }
+        else if (a.rfind("--input=", 0) == 0) {
+            input_path = a.substr(8);
+            if (input_path.empty()) {
+                cerr << "Error: --input= needs a path (e.g. --input=../videos/input.mp4)\n";
                 return -1;
             }
         }
@@ -58,13 +67,13 @@ int main(int argc, char** argv) {
         algo = argv[1];
     }
 
-    string input_path = "../videos/input.mp4";
     string output_path = "../output/output_" + algo + ".mp4"; // Saves as output_A0.mp4, output_A1.mp4, etc.
 
     if (config::no_encode) {
         output_path = "../output/noencode_" + algo + ".mp4";   // never clobber real outputs
         cout << "MODE: compute-only (encode skipped, output not written)\n";
     }
+    if (input_path != "../videos/input.mp4") cout << "INPUT: " << input_path << "\n";
 
     if (algo == "CUDA_INFO") {
 #ifdef HPC_HAS_CUDA
@@ -179,7 +188,7 @@ int main(int argc, char** argv) {
         cerr << "Usage: ./video_pipeline [A0..A6 | A7 [M S] | A8 [T R [S]]] [--gpu=blur|blurgray|front|clahe|all]"
                 " | CUDA_INFO | TOPO | PCIE_BENCH |"
                 " BLUR_CHECK|GRAY_CHECK|FRONT_CHECK|CLAHE_CHECK|ALL_CHECK [tol] [<x>x<y>] | GPU_STREAM_BENCH | GPU_SWEEP ..."
-                " [--no-encode]\n";
+                " [--no-encode] [--input=<path>]\n";
         return -1;
     }
 

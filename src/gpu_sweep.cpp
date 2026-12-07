@@ -2,11 +2,19 @@
 // depends on GPU mode, resolution, stream count and thread-block shape. Not an algorithm.
 // Submission model = GPU_STREAM_BENCH: one host thread, frame i -> stream i % S; each stream
 // has its own pinned input/output pair, reused only after that stream's previous frame finished.
+//
+// Modes: blur, blurgray, front, clahe, all (clahe/all added for the pre-study re-run).
+// Content: random = fixed-seed uniform noise (fine for the data-independent kernels);
+// video = real frames, evenly spaced over the video, resized on the CPU to the slot's input
+// size (needed for CLAHE, whose work depends on the histogram). Each slot gets its own image.
 #include "gpu_sweep.hpp"
 #include "gpu_blur.hpp"
 #include "filters.hpp"
+#include "config.hpp"
 
 #include <opencv2/core.hpp>
+#include <opencv2/imgproc.hpp>
+#include <opencv2/videoio.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -46,7 +54,9 @@ struct SweepConfig {
     int frames = 200;
     int reps = 5;
     int warmup = 10;          // untimed frames before every measurement (keeps PCIe at Gen4)
-    double src_scale = 0.6;   // Front: decoded size = working size * src_scale (real video 768/1280)
+    double src_scale = 0.6;   // resizing modes: decoded size = working size * src_scale (real video 768/1280)
+    bool video_content = false;                  // content=video: real frames instead of noise
+    std::string video = "../videos/input.mp4";   // used when content=video
     std::string out;          // CSV path; default ../results/gpu_sweep_<timestamp>.csv
 };
 
@@ -135,7 +145,13 @@ SweepConfig parse_config(const std::vector<std::string>& args) {
                                                 "' is not a multiple of 32 threads (warp size)");
                 c.blocks.push_back(b);
             }
-        } else if (key == "frames")    c.frames = to_int(key, val, 1);
+        } else if (key == "content") {
+            if (val == "random")      c.video_content = false;
+            else if (val == "video")  c.video_content = true;
+            else throw std::invalid_argument("GPU_SWEEP: content must be random or video");
+        }
+        else if (key == "video")       c.video = val;
+        else if (key == "frames")      c.frames = to_int(key, val, 1);
         else if (key == "reps")        c.reps = to_int(key, val, 1);
         else if (key == "warmup")      c.warmup = to_int(key, val, 0);
         else if (key == "src_scale")   c.src_scale = to_double(key, val, 0.0, 4.0);
@@ -154,37 +170,71 @@ std::string timestamp() {
     return buf;
 }
 
-// Per-slot bytes, computed from the GpuBlur5 allocation list (3-channel input in all modes).
+// Per-slot bytes. in/out are checked against GpuBlur5::in_bytes()/out_bytes(); the VRAM
+// figure is an estimate from the GpuBlur5 allocation list (clahe/all terms from the step 4
+// documentation) - vram_slot_meas (cudaMemGetInfo) is authoritative (Finding 36b).
 struct SlotBytes { size_t in, out, vram, pinned; };
 SlotBytes slot_bytes(GpuMode m, int w, int h, int sw, int sh) {
-    const size_t work = static_cast<size_t>(w) * h * 3;
-    const size_t in   = (m == GpuMode::Front) ? static_cast<size_t>(sw) * sh * 3 : work;
-    const size_t out  = (m == GpuMode::Blur) ? work : static_cast<size_t>(w) * h;
+    const size_t px   = static_cast<size_t>(w) * h;
+    const size_t work = px * 3;
+    const bool resizes = gpu_mode_resizes(m);
+    const size_t in   = resizes ? static_cast<size_t>(sw) * sh * 3 : work;
+    const size_t out  = (m == GpuMode::Blur) ? work : px;
     size_t vram = work + 2 * work + out;                                   // d_in, d_tmp (u16), d_out
-    if (m == GpuMode::Front) vram += in + 16 * (static_cast<size_t>(w) + h);   // d_src, x/y tables
+    if (resizes) vram += in + 16 * (static_cast<size_t>(w) + h);           // d_src, x/y tables (int4)
+    if (gpu_mode_clahe(m))
+        vram += px + 64 * 256 + 16 * (static_cast<size_t>(w) + h);         // d_clahe, 64 LUTs, ClaheAxis tables
+    if (gpu_mode_all(m)) vram += 2 * px;                                    // d_sobel, d_final
     return {in, out, vram, in + out};
 }
 
-// CPU reference for one input frame: the same filters functions as the pipelines.
+// CPU reference for one input frame: the same filters chain as the pipelines, cut at the
+// GPU mode's last stage (every mode is a prefix of the chain).
 cv::Mat cpu_reference(const cv::Mat& in, GpuMode m, int w, int h) {
-    if (m == GpuMode::Front)
-        return filters::apply_gray(filters::apply_blur(filters::resize_frame(in, w, h)));
-    cv::Mat blurred = filters::apply_blur(in);
-    return m == GpuMode::BlurGray ? filters::apply_gray(blurred) : blurred;
+    cv::Mat x = gpu_mode_resizes(m) ? filters::resize_frame(in, w, h) : in;
+    x = filters::apply_blur(x);
+    if (m == GpuMode::Blur) return x;
+    x = filters::apply_gray(x);
+    if (!gpu_mode_clahe(m)) return x;
+    x = filters::apply_clahe(x);
+    if (!gpu_mode_all(m)) return x;
+    return filters::apply_sharpen(filters::apply_sobel(x));
 }
 
-struct Run { double wall_ms, h2d, rs, kern, d2h; };   // event fields = per-run medians
+// n frames evenly spaced over the video (decoded size, BGR); duplicates if n > frame count.
+std::vector<cv::Mat> load_video_frames(const std::string& path, int n) {
+    cv::VideoCapture cap(path);
+    if (!cap.isOpened()) throw std::runtime_error("GPU_SWEEP: cannot open video " + path);
+    const int total = static_cast<int>(cap.get(cv::CAP_PROP_FRAME_COUNT));
+    if (total < 1) throw std::runtime_error("GPU_SWEEP: video reports no frames: " + path);
+    std::vector<int> want;
+    for (int i = 0; i < n; ++i)
+        want.push_back(n == 1 ? 0 : static_cast<int>(std::lround(
+                                        static_cast<double>(i) * (total - 1) / (n - 1))));
+    std::vector<cv::Mat> frames;
+    cv::Mat f;
+    size_t next = 0;
+    for (int idx = 0; next < want.size() && cap.read(f) && !f.empty(); ++idx)
+        while (next < want.size() && want[next] == idx) { frames.push_back(f.clone()); ++next; }
+    if (frames.size() != want.size())
+        throw std::runtime_error("GPU_SWEEP: video has fewer frames than its header reports");
+    return frames;
+}
+
+struct Run { double wall_ms, h2d, rs, kern, d2h, cl, sb, sp; };   // event fields = per-run medians
 
 // n frames round-robin over the first S slots (GPU_STREAM_BENCH loop).
 Run run_frames(std::vector<std::unique_ptr<GpuBlur5>>& slots,
                std::vector<std::unique_ptr<PinnedBuffer>>& hin,
                std::vector<std::unique_ptr<PinnedBuffer>>& hout, int S, int n) {
     std::vector<char> busy(static_cast<size_t>(S), 0);
-    std::vector<double> h2d, rs, kern, d2h;
+    std::vector<double> h2d, rs, kern, d2h, cl, sb, sp;
     h2d.reserve(n); rs.reserve(n); kern.reserve(n); d2h.reserve(n);
+    cl.reserve(n); sb.reserve(n); sp.reserve(n);
     auto collect = [&](const GpuBlurTimings& t) {
         h2d.push_back(t.h2d_ms); rs.push_back(t.resize_ms);
         kern.push_back(t.kernel_ms); d2h.push_back(t.d2h_ms);
+        cl.push_back(t.clahe_ms); sb.push_back(t.sobel_ms); sp.push_back(t.sharpen_ms);
     };
     const auto t0 = Clock::now();
     for (int i = 0; i < n; ++i) {
@@ -196,18 +246,21 @@ Run run_frames(std::vector<std::unique_ptr<GpuBlur5>>& slots,
     for (int s = 0; s < S; ++s)
         if (busy[s]) collect(slots[s]->wait());
     const double wall = ms_since(t0);
-    return {wall, median_of(h2d), median_of(rs), median_of(kern), median_of(d2h)};
+    return {wall, median_of(h2d), median_of(rs), median_of(kern), median_of(d2h),
+            median_of(cl), median_of(sb), median_of(sp)};
 }
 
+// 26 original columns + 4 appended (clahe/sobel/sharpen medians, content), so older
+// analysis keeps its column positions.
 const char* kCsvHeader =
     "mode,w,h,src_w,src_h,streams,block_x,block_y,frames,rep,wall_ms,ms_per_frame,fps,gbps,"
     "h2d_med,resize_med,kern_med,d2h_med,in_bytes,out_bytes,vram_slot_calc,vram_slot_meas,"
-    "pinned_slot,setup_ms,exact,status\n";
+    "pinned_slot,setup_ms,exact,status,clahe_med,sobel_med,sharpen_med,content\n";
 
-// One CSV row (26 columns). run == nullptr, vram_meas < 0, setup_ms < 0, exact < 0 -> empty.
+// One CSV row (30 columns). run == nullptr, vram_meas < 0, setup_ms < 0, exact < 0 -> empty.
 void write_row(std::FILE* f, GpuMode m, int w, int h, int sw, int sh, int S, BlockShape blk,
                int frames, int rep, const Run* run, const SlotBytes& b, long long vram_meas,
-               double setup_ms, int exact, const char* status) {
+               double setup_ms, int exact, const char* status, const char* content) {
     std::fprintf(f, "%s,%d,%d,%d,%d,%d,%d,%d,%d,%d,", gpu_mode_name(m), w, h, sw, sh, S,
                  blk.x, blk.y, frames, rep);
     if (run) {
@@ -223,7 +276,10 @@ void write_row(std::FILE* f, GpuMode m, int w, int h, int sw, int sh, int S, Blo
     std::fprintf(f, "%zu,", b.pinned);
     if (setup_ms >= 0) std::fprintf(f, "%.1f,", setup_ms); else std::fprintf(f, ",");
     if (exact >= 0) std::fprintf(f, "%d,", exact); else std::fprintf(f, ",");
-    std::fprintf(f, "%s\n", status);
+    std::fprintf(f, "%s,", status);
+    if (run) std::fprintf(f, "%.4f,%.4f,%.4f,", run->cl, run->sb, run->sp);
+    else     std::fprintf(f, ",,,");
+    std::fprintf(f, "%s\n", content);
 }
 
 }  // namespace
@@ -231,9 +287,14 @@ void write_row(std::FILE* f, GpuMode m, int w, int h, int sw, int sh, int S, Blo
 int run_gpu_sweep(const std::vector<std::string>& args) {
     SweepConfig c = parse_config(args);
     if (c.out.empty()) c.out = "../results/gpu_sweep_" + timestamp() + ".csv";
+    const char* content = c.video_content ? "video" : "random";
 
     size_t free_b = 0, total_b = 0;
     gpu_mem_info(free_b, total_b);   // creates the CUDA context before anything is measured
+
+    // Real frames are loaded once (one per slot of the largest S), resized per group below.
+    std::vector<cv::Mat> frames;
+    if (c.video_content) frames = load_video_frames(c.video, c.streams.back());
 
     std::FILE* csv = std::fopen(c.out.c_str(), "w");
     if (!csv) throw std::runtime_error("GPU_SWEEP: cannot write " + c.out);
@@ -241,8 +302,16 @@ int run_gpu_sweep(const std::vector<std::string>& args) {
     std::fputs(kCsvHeader, csv);
 
     std::printf("GPU_SWEEP (A9 pre-study): GPU only, one host thread, frame i -> stream i %% S\n");
-    std::printf("frames=%d reps=%d warmup=%d src_scale=%.3f; VRAM free %.0f / %.0f MB\n",
-                c.frames, c.reps, c.warmup, c.src_scale, free_b / 1e6, total_b / 1e6);
+    std::printf("frames=%d reps=%d warmup=%d src_scale=%.3f content=%s; VRAM free %.0f / %.0f MB\n",
+                c.frames, c.reps, c.warmup, c.src_scale, content, free_b / 1e6, total_b / 1e6);
+    if (c.video_content)
+        std::printf("video: %s (%zu frames loaded, %dx%d)\n", c.video.c_str(), frames.size(),
+                    frames[0].cols, frames[0].rows);
+    for (GpuMode m : c.modes)
+        if (gpu_mode_clahe(m) && !c.video_content)
+            std::printf("WARNING: mode %s with content=random: CLAHE timing depends on the "
+                        "histogram; use content=video for representative numbers\n",
+                        gpu_mode_name(m));
     std::printf("CSV: %s\n", c.out.c_str());
 
     constexpr size_t kVramMargin = 256ull << 20;   // left free for the driver / other users
@@ -251,11 +320,23 @@ int run_gpu_sweep(const std::vector<std::string>& args) {
 
     for (GpuMode mode : c.modes) {
         for (const Res& r : c.res) {
-            const bool front = mode == GpuMode::Front;
+            const bool resizes = gpu_mode_resizes(mode);
             const int W = r.w, H = r.h;
-            const int SW = front ? std::max(1, static_cast<int>(std::lround(W * c.src_scale))) : W;
-            const int SH = front ? std::max(1, static_cast<int>(std::lround(H * c.src_scale))) : H;
+            const int SW = resizes ? std::max(1, static_cast<int>(std::lround(W * c.src_scale))) : W;
+            const int SH = resizes ? std::max(1, static_cast<int>(std::lround(H * c.src_scale))) : H;
             const SlotBytes b = slot_bytes(mode, W, H, SW, SH);
+
+            // ---- CLAHE modes need sizes divisible by the tile grid (no padding, decision D4)
+            if (gpu_mode_clahe(mode) &&
+                (W % config::CLAHE_TILES != 0 || H % config::CLAHE_TILES != 0)) {
+                std::printf("  %s %s: skipped_tiles (%dx%d not divisible by %d)\n",
+                            gpu_mode_name(mode), r.name.c_str(), W, H, config::CLAHE_TILES);
+                for (int S : c.streams)
+                    for (const BlockShape& blk : c.blocks)
+                        write_row(csv, mode, W, H, SW, SH, S, blk, c.frames, 0, nullptr, b, -1,
+                                  -1.0, -1, "skipped_tiles", content);
+                continue;
+            }
 
             // ---- feasibility per stream count
             size_t free_before = 0, tot = 0;
@@ -270,13 +351,13 @@ int run_gpu_sweep(const std::vector<std::string>& args) {
                 std::printf("  %s %s S=%d: %s\n", gpu_mode_name(mode), r.name.c_str(), S, why);
                 for (const BlockShape& blk : c.blocks)
                     write_row(csv, mode, W, H, SW, SH, S, blk, c.frames, 0, nullptr, b, -1, -1.0,
-                              -1, why);
+                              -1, why, content);
             }
             if (run_s.empty()) continue;
             const int smax = run_s.back();   // streams list is sorted
 
             std::printf("\nrunning %s %s (%dx%d", gpu_mode_name(mode), r.name.c_str(), W, H);
-            if (front) std::printf(", src %dx%d", SW, SH);
+            if (resizes) std::printf(", src %dx%d", SW, SH);
             std::printf("): %zu stream counts x %zu blocks x %d reps\n",
                         run_s.size(), c.blocks.size(), c.reps);
             std::fflush(stdout);
@@ -298,31 +379,41 @@ int run_gpu_sweep(const std::vector<std::string>& args) {
             if (slots[0]->in_bytes() != b.in || slots[0]->out_bytes() != b.out)
                 throw std::logic_error("GPU_SWEEP: slot byte sizes differ from slot_bytes()");
 
-            for (int s = 0; s < smax; ++s) {   // fixed-seed random content, one image per slot
+            // ---- input content, one image per slot (outside setup timing)
+            for (int s = 0; s < smax; ++s) {
                 cv::Mat m(SH, SW, CV_8UC3, hin[s]->data());
-                cv::RNG rng(12345 + s);
-                rng.fill(m, cv::RNG::UNIFORM, 0, 256);
+                if (c.video_content) {
+                    const cv::Mat& f = frames[static_cast<size_t>(s) % frames.size()];
+                    if (f.cols == SW && f.rows == SH) f.copyTo(m);
+                    else cv::resize(f, m, m.size(), 0, 0, cv::INTER_LINEAR);
+                    CV_Assert(m.data == hin[s]->data());   // written in place, not reallocated
+                } else {
+                    cv::RNG rng(12345 + s);   // fixed-seed random content
+                    rng.fill(m, cv::RNG::UNIFORM, 0, 256);
+                }
             }
 
-            // ---- exactness per block shape (slot 0 vs CPU reference)
-            const cv::Mat in0(SH, SW, CV_8UC3, hin[0]->data());
-            const cv::Mat ref = cpu_reference(in0, mode, W, H);
+            // ---- exactness: every slot (different content) x every block vs CPU reference
             const int out_type = CV_MAKETYPE(CV_8U, gpu_out_channels(mode));
-            std::vector<int> exact(c.blocks.size(), 0);
-            for (size_t bi = 0; bi < c.blocks.size(); ++bi) {
-                slots[0]->set_block(c.blocks[bi]);
-                std::memset(hout[0]->data(), 0, b.out);   // a stale result cannot pass
-                slots[0]->run_sync(hin[0]->data(), hout[0]->data());
-                const cv::Mat got(H, W, out_type, hout[0]->data());
-                cv::Mat diff;
-                cv::absdiff(ref, got, diff);
-                const int n = cv::countNonZero(diff.reshape(1));
-                exact[bi] = (n == 0);
-                if (!exact[bi]) {
-                    ++failures;
-                    std::printf("  FAIL exactness: %s %s block %dx%d, %d differing values\n",
-                                gpu_mode_name(mode), r.name.c_str(), c.blocks[bi].x,
-                                c.blocks[bi].y, n);
+            std::vector<int> exact(c.blocks.size(), 1);
+            for (int s = 0; s < smax; ++s) {
+                const cv::Mat in_s(SH, SW, CV_8UC3, hin[s]->data());
+                const cv::Mat ref = cpu_reference(in_s, mode, W, H);
+                for (size_t bi = 0; bi < c.blocks.size(); ++bi) {
+                    slots[s]->set_block(c.blocks[bi]);
+                    std::memset(hout[s]->data(), 0, b.out);   // a stale result cannot pass
+                    slots[s]->run_sync(hin[s]->data(), hout[s]->data());
+                    const cv::Mat got(H, W, out_type, hout[s]->data());
+                    cv::Mat diff;
+                    cv::absdiff(ref, got, diff);
+                    const int n = cv::countNonZero(diff.reshape(1));
+                    if (n != 0) {
+                        if (exact[bi]) ++failures;
+                        exact[bi] = 0;
+                        std::printf("  FAIL exactness: %s %s slot %d block %dx%d, %d differing values\n",
+                                    gpu_mode_name(mode), r.name.c_str(), s, c.blocks[bi].x,
+                                    c.blocks[bi].y, n);
+                    }
                 }
             }
 
@@ -338,7 +429,7 @@ int run_gpu_sweep(const std::vector<std::string>& args) {
                         const Run run = run_frames(slots, hin, hout, S, c.frames);
                         runs[si][bi].push_back(run);
                         write_row(csv, mode, W, H, SW, SH, S, c.blocks[bi], c.frames, rep, &run,
-                                  b, vram_meas, setup_ms, exact[bi], "ok");
+                                  b, vram_meas, setup_ms, exact[bi], "ok", content);
                     }
                 }
                 std::printf("  rep %d/%d done\n", rep, c.reps);
@@ -348,22 +439,23 @@ int run_gpu_sweep(const std::vector<std::string>& args) {
 
             // ---- group summary
             std::printf("=== %s %s %dx%d", gpu_mode_name(mode), r.name.c_str(), W, H);
-            if (front) std::printf(" (src %dx%d)", SW, SH);
-            std::printf(" ===\n  per slot: VRAM %.1f MB calc / %.1f MB measured, pinned %.1f MB, "
+            if (resizes) std::printf(" (src %dx%d)", SW, SH);
+            std::printf(" content=%s ===\n  per slot: VRAM %.1f MB calc / %.1f MB measured, pinned %.1f MB, "
                         "PCIe %.2f MB/frame; setup of %d slots %.0f ms\n",
-                        b.vram / 1e6, vram_meas / 1e6, b.pinned / 1e6, (b.in + b.out) / 1e6,
+                        content, b.vram / 1e6, vram_meas / 1e6, b.pinned / 1e6, (b.in + b.out) / 1e6,
                         smax, setup_ms);
-            std::printf("  %7s %7s | %8s %8s %8s | %8s | %6s | %6s | %6s %6s %6s %6s | %s\n",
+            std::printf("  %7s %7s | %8s %8s %8s | %8s | %6s | %6s | %6s %6s %6s %6s %6s %6s %6s | %s\n",
                         "streams", "block", "ms/frame", "min", "max", "frames/s", "vs S=1", "GB/s",
-                        "H2D", "resize", "kern", "D2H", "exact");
+                        "H2D", "resize", "kern", "CLAHE", "Sobel", "sharp", "D2H", "exact");
             const auto s1 = std::find(run_s.begin(), run_s.end(), 1);
             for (size_t si = 0; si < run_s.size(); ++si) {
                 for (size_t bi = 0; bi < c.blocks.size(); ++bi) {
-                    std::vector<double> mpf, h2d, rs, kern, d2h;
+                    std::vector<double> mpf, h2d, rs, kern, cl, sb, sp, d2h;
                     for (const Run& x : runs[si][bi]) {
                         mpf.push_back(x.wall_ms / c.frames);
-                        h2d.push_back(x.h2d); rs.push_back(x.rs);
-                        kern.push_back(x.kern); d2h.push_back(x.d2h);
+                        h2d.push_back(x.h2d); rs.push_back(x.rs); kern.push_back(x.kern);
+                        cl.push_back(x.cl); sb.push_back(x.sb); sp.push_back(x.sp);
+                        d2h.push_back(x.d2h);
                     }
                     const double med = median_of(mpf);
                     const double mn = *std::min_element(mpf.begin(), mpf.end());
@@ -379,9 +471,10 @@ int run_gpu_sweep(const std::vector<std::string>& args) {
                     std::snprintf(blk, sizeof blk, "%dx%d", c.blocks[bi].x, c.blocks[bi].y);
                     const double gbps = (b.in + b.out) / (med * 1e-3) / 1e9;
                     std::printf("  %7d %7s | %8.4f %8.4f %8.4f | %8.0f | %6s | %6.2f | "
-                                "%6.3f %6.3f %6.3f %6.3f | %s\n",
+                                "%6.3f %6.3f %6.3f %6.3f %6.3f %6.3f %6.3f | %s\n",
                                 run_s[si], blk, med, mn, mx, 1000.0 / med, vs, gbps,
-                                median_of(h2d), median_of(rs), median_of(kern), median_of(d2h),
+                                median_of(h2d), median_of(rs), median_of(kern), median_of(cl),
+                                median_of(sb), median_of(sp), median_of(d2h),
                                 exact[bi] ? "yes" : "NO");
                 }
             }

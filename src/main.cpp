@@ -151,6 +151,16 @@ int main(int argc, char** argv) {
         try { run_a8_stage_pipeline(input_path, output_path, tail, resize, streams); }
         catch (const std::exception& e) { cerr << "A8 failed: " << e.what() << "\n"; return 2; }
     }
+    else if (algo == "A9") {
+        int tail   = (argc > 2) ? stoi(argv[2]) : 6;
+        int resize = (argc > 3) ? stoi(argv[3]) : 1;
+        if (tail < 1 || resize < 1) {
+            cerr << "Error: A9 needs tail >= 1 and resize >= 1 (usage: A9 <tail_workers> <resize_workers>)\n";
+            return -1;
+        }
+        try { run_a9_autotune_pipeline(input_path, output_path, tail, resize); }
+        catch (const std::exception& e) { cerr << "A9 failed: " << e.what() << "\n"; return 2; }
+    }
     else if (algo == "PCIE_BENCH") {
         try { run_pcie_bench(); }
         catch (const std::exception& e) { cerr << e.what() << "\n"; return 2; }
@@ -171,7 +181,7 @@ int main(int argc, char** argv) {
         return run_gpu_front_check(input_path, tolerance, block);
     }
 #else
-    else if (algo == "A6" || algo == "A7" || algo == "A8" ||
+    else if (algo == "A6" || algo == "A7" || algo == "A8" || algo == "A9" ||
              algo == "PCIE_BENCH" || algo == "BLUR_CHECK" || algo == "GRAY_CHECK" || algo == "GPU_STREAM_BENCH" || algo == "FRONT_CHECK" || algo == "GPU_SWEEP" ||
              algo == "CLAHE_CHECK" || algo == "ALL_CHECK") {
         cerr << "Error: " << algo << " needs CUDA, but this build has no CUDA support.\n";
@@ -185,7 +195,7 @@ int main(int argc, char** argv) {
     }
     else {
         cerr << "Error: unknown algorithm or command '" << algo << "'\n";
-        cerr << "Usage: ./video_pipeline [A0..A6 | A7 [M S] | A8 [T R [S]]] [--gpu=blur|blurgray|front|clahe|all]"
+        cerr << "Usage: ./video_pipeline [A0..A6 | A7 [M S] | A8 [T R [S]] | A9 [T R]] [--gpu=blur|blurgray|front|clahe|all]"
                 " | CUDA_INFO | TOPO | PCIE_BENCH |"
                 " BLUR_CHECK|GRAY_CHECK|FRONT_CHECK|CLAHE_CHECK|ALL_CHECK [tol] [<x>x<y>] | GPU_STREAM_BENCH | GPU_SWEEP ..."
                 " [--no-encode] [--input=<path>]\n";

@@ -48,6 +48,8 @@ if(HPC_HAS_CUDA)
         src/gpu_selftest.cpp      # uses GpuBlur5, so CUDA builds only
         src/a8_pipeline.cpp
         src/gpu_sweep.cpp         # A9 pre-study (GPU_SWEEP); uses GpuBlur5 + OpenCV
+        src/a9_autotune.cpp        # A9: GPU resource auto-tuning; uses GpuBlur5 + OpenCV
+        src/gpu_device.cu
     )
 endif()
 

@@ -30,3 +30,9 @@ void run_a7_multistream_pipeline(const std::string& input_path, const std::strin
 // (command line: A8 T R [S], default config::A8_GPU_STREAMS).
 void run_a8_stage_pipeline(const std::string& input_path, const std::string& output_path,
                            int num_tail, int num_resize, int num_streams);
+
+// A9: GPU resource auto-tuning: the A8 stage pipeline with S chosen online by the GPU thread
+// (detection, feasibility from measured VRAM, interleaved candidate windows, smallest S within
+// noise of the best). Command line: A9 T R; settings via HPC_A9_* environment variables.
+void run_a9_autotune_pipeline(const std::string& input_path, const std::string& output_path,
+                              int num_tail, int num_resize);

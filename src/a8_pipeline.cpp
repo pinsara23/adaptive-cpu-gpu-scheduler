@@ -234,7 +234,7 @@ void run_stage_pipeline(const StagePipelineConfig& cfg, InFlightPolicy* policy) 
     A8Stats main_st, gpu_st;
     std::vector<A8Stats> resize_st(num_resize), tail_st(num_tail);
 
-    struct GpuRecord { int frame_id; int slot; int pair; double submit_to_done_ms; GpuBlurTimings t; int limit; };
+    struct GpuRecord { int frame_id; int slot; int pair; double submit_to_done_ms; GpuBlurTimings t; int limit; Clock::time_point done; };
     std::vector<GpuRecord> gpu_records;   // written only by the GPU thread
     gpu_records.reserve(total_frames > 0 ? static_cast<size_t>(total_frames) : 1024);
 
@@ -316,7 +316,7 @@ void run_stage_pipeline(const StagePipelineConfig& cfg, InFlightPolicy* policy) 
                 slots.release(f.slot);
                 gpu_st.wait_out_ms += ms_between(t0, t1);
                 gpu_st.frames++;
-                gpu_records.push_back({f.pkt.frame_id, f.slot, f.pkt.pair, ms_between(f.submitted, t1), t, limit});
+                gpu_records.push_back({f.pkt.frame_id, f.slot, f.pkt.pair, ms_between(f.submitted, t1), t, limit, t1});                
                 if (!q3.try_push(std::move(f.pkt)))
                     throw std::runtime_error("Q3 push would block (pair-pool invariant violated)");
 
@@ -416,12 +416,12 @@ void run_stage_pipeline(const StagePipelineConfig& cfg, InFlightPolicy* policy) 
     // in-flight limit in force when the frame completed.
     std::vector<double> h2d, rsz, kern, clh, sob, shp, d2h, lat;
     std::ofstream csv("../traces/" + cfg.trace_prefix + "_gpu_timings.csv");
-    csv << "frame_id,slot,pair,h2d_ms,resize_ms,kernel_ms,d2h_ms,submit_to_done_ms,clahe_ms,sobel_ms,sharpen_ms,limit\n";
+    csv << "frame_id,slot,pair,h2d_ms,resize_ms,kernel_ms,d2h_ms,submit_to_done_ms,clahe_ms,sobel_ms,sharpen_ms,limit,done_ms\n";    
     for (const auto& r : gpu_records) {
         csv << r.frame_id << ',' << r.slot << ',' << r.pair << ',' << r.t.h2d_ms << ','
             << r.t.resize_ms << ',' << r.t.kernel_ms << ',' << r.t.d2h_ms << ','
             << r.submit_to_done_ms << ',' << r.t.clahe_ms << ',' << r.t.sobel_ms << ','
-            << r.t.sharpen_ms << ',' << r.limit << '\n';
+            << r.t.sharpen_ms << ',' << r.limit << ',' << ms_between(start_time, r.done) << '\n';        
         h2d.push_back(r.t.h2d_ms); rsz.push_back(r.t.resize_ms); kern.push_back(r.t.kernel_ms);
         clh.push_back(r.t.clahe_ms); sob.push_back(r.t.sobel_ms); shp.push_back(r.t.sharpen_ms);
         d2h.push_back(r.t.d2h_ms); lat.push_back(r.submit_to_done_ms);

@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -43,6 +44,21 @@ public:
             free_.push_back(s);
         }
         cv_.notify_one();
+    }
+
+    // Destroys slots n..size()-1 (stream + device buffers), which must all be free (not
+    // acquired). Used by A9 after tuning (decision D4) to release the VRAM of slots it will
+    // not use again. Afterwards acquire() only returns slots 0..n-1.
+    void shrink_to(int n) {
+        std::lock_guard<std::mutex> lock(mtx_);
+        if (n < 1 || n > static_cast<int>(slots_.size()))
+            throw std::invalid_argument("GpuSlotPool::shrink_to: slot count out of range");
+        for (int s = n; s < static_cast<int>(slots_.size()); ++s)
+            if (std::find(free_.begin(), free_.end(), s) == free_.end())
+                throw std::logic_error("GpuSlotPool::shrink_to: slot still in use");
+        free_.erase(std::remove_if(free_.begin(), free_.end(), [n](int s) { return s >= n; }),
+                    free_.end());
+        slots_.resize(static_cast<size_t>(n));   // unique_ptr destructors free the GPU resources
     }
 
     GpuBlur5& slot(int s) { return *slots_[s]; }

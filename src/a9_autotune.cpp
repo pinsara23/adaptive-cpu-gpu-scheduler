@@ -11,6 +11,8 @@
 // Paired windows see the same decode/CPU state (common-mode noise cancels in the ratio). The
 // asymmetry follows the costs: too small an S limits the GPU for the rest of the run, too large
 // an S only uses VRAM that the feasibility check has already guaranteed.
+// After the decision (D4, A9.3) the slots that will not be used again are freed: A9 keeps the
+// chosen S and, when rechecks are on, the next larger candidate.
 //
 // General by design (user requirement): no value measured on the development PC is built in.
 // Candidates = powers of two up to HPC_A9_SMAX, kept only if they fit the MEASURED VRAM per
@@ -19,8 +21,8 @@
 //
 // Env (optional): HPC_A9_SMAX (16), HPC_A9_ROUNDS (3), HPC_A9_SETTLE (8), HPC_A9_MIN_FRAMES (24),
 //   HPC_A9_MIN_MS (20), HPC_A9_PAIRS (3), HPC_A9_TOL_PCT (5), HPC_A9_RECHECK_MS (500, 0 = off),
-//   HPC_A9_VRAM_MARGIN_MB (256), HPC_A9_PINNED_MB (10% of physical RAM);
-//   HPC_A8_SLACK and HPC_A8_PIN apply as in A8. Only compiled in CUDA builds.
+//   HPC_A9_SHRINK (1, 0 = keep all slots), HPC_A9_VRAM_MARGIN_MB (256), HPC_A9_PINNED_MB
+//   (10% of physical RAM); HPC_A8_SLACK and HPC_A8_PIN apply as in A8. CUDA builds only.
 
 #include "pipeline.hpp"
 #include "stage_pipeline.hpp"
@@ -88,10 +90,12 @@ public:
         int pairs = 3;            // back-to-back pairs per confirm / recheck
         double tol = 0.05;        // materiality threshold (ratio 1 + tol)
         double recheck_ms = 500.0;
+        bool shrink = true;       // D4: free unused slots after the decision
         std::string csv_path;
     };
 
     explicit A9Tuner(Params p) : p_(std::move(p)) {
+        pool_ = p_.cands.back();
         const size_t n = p_.cands.size();
         if (n == 1) { single_ = true; chosen_ = p_.cands[0]; phase_ = Phase::Run; return; }
         for (int r = 0; r < p_.rounds; ++r)            // snake order: up, down, up, ...
@@ -131,14 +135,24 @@ public:
         return next;
     }
 
+    // D4: once, right after the decision: keep the chosen S and (rechecks on) the next larger one.
+    int slots_to_keep() override {
+        if (!decided_ || shrink_sent_ || !p_.shrink) return 0;
+        shrink_sent_ = true;
+        const int up = p_.recheck_ms > 0.0 ? next_up() : -1;
+        const int keep = up > 0 ? up : chosen_;
+        pool_ = keep;   // rechecks never go above the kept slots
+        return keep < p_.cands.back() ? keep : 0;
+    }
+
     void report() override {
         if (single_) {
             std::printf("A9 tuning: one feasible candidate, S=%d used without tuning\n", chosen_);
             return;
         }
         std::printf("A9 tuning settings: rounds %d, pairs %d, tol %.1f%%, settle >= %d frames, window >= %d "
-                    "frames and >= %.1f ms, recheck every %.0f ms\n", p_.rounds, p_.pairs, p_.tol * 100.0,
-                    p_.settle, p_.min_frames, p_.min_ms, p_.recheck_ms);
+                    "frames and >= %.1f ms, recheck every %.0f ms, free unused slots %s\n", p_.rounds, p_.pairs,
+                    p_.tol * 100.0, p_.settle, p_.min_frames, p_.min_ms, p_.recheck_ms, p_.shrink ? "yes" : "no");
         explore_stats();
         if (!decided_) {
             if (phase_ == Phase::Explore)
@@ -170,7 +184,8 @@ public:
             std::printf("A9 chosen S=%d after %ld tuning frames (%.1f ms of the run); estimated tuning "
                         "overhead vs chosen S: %.1f ms; decision time %.1f us\n",
                         decided_S_, frames, span, span - frames * mpf, decision_us_);
-            std::printf("A9 rechecks: %d, moved up %d time(s); final S=%d\n", checks_, ups_, chosen_);
+            std::printf("A9 rechecks: %d, moved up %d time(s); final S=%d; slots kept %d of %d\n",
+                        checks_, ups_, chosen_, pool_, p_.cands.back());
         }
         std::ofstream f(p_.csv_path);
         f << "phase,group,streams,settle_frames,frames,ms,ms_per_frame\n";
@@ -188,8 +203,8 @@ private:
     size_t index_of(int S) const {
         return static_cast<size_t>(std::find(p_.cands.begin(), p_.cands.end(), S) - p_.cands.begin());
     }
-    int next_up() const {      // smallest candidate above the chosen S, or -1
-        for (int c : p_.cands) if (c > chosen_) return c;
+    int next_up() const {      // smallest candidate above the chosen S that still has slots, or -1
+        for (int c : p_.cands) if (c > chosen_ && c <= pool_) return c;
         return -1;
     }
     int next_down(int S) const {   // largest candidate below S, or -1
@@ -303,9 +318,9 @@ private:
     std::deque<Window> plan_;
     std::vector<Window> log_;
     Window cur_{"explore", 0, 1};
-    bool single_ = false, in_window_ = false, measuring_ = false, decided_ = false;
+    bool single_ = false, in_window_ = false, measuring_ = false, decided_ = false, shrink_sent_ = false;
     int settled_ = 0, settle_target_ = 0;
-    int chosen_ = 1, ref_ = 1, test_ = 1, decided_S_ = 1, best_ = -1, checks_ = 0, ups_ = 0;
+    int chosen_ = 1, ref_ = 1, test_ = 1, decided_S_ = 1, best_ = -1, checks_ = 0, ups_ = 0, pool_ = 1;
     Clock::time_point w_start_, first_t_, decide_t_, next_check_t_;
     long first_done_ = -1, decide_done_ = 0;
     double decision_us_ = 0.0;
@@ -392,6 +407,7 @@ void run_a9_autotune_pipeline(const std::string& input_path, const std::string& 
     p.pairs = static_cast<int>(env_long("HPC_A9_PAIRS", 3, 1));
     p.tol = static_cast<double>(env_long("HPC_A9_TOL_PCT", 5, 0)) / 100.0;
     p.recheck_ms = static_cast<double>(env_long("HPC_A9_RECHECK_MS", 500, 0));
+    p.shrink = env_long("HPC_A9_SHRINK", 1, 0) != 0;
     p.csv_path = "../traces/a9_tuning.csv";
 
     if (cands.size() > 1) {

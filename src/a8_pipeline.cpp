@@ -238,6 +238,11 @@ void run_stage_pipeline(const StagePipelineConfig& cfg, InFlightPolicy* policy) 
     std::vector<GpuRecord> gpu_records;   // written only by the GPU thread
     gpu_records.reserve(total_frames > 0 ? static_cast<size_t>(total_frames) : 1024);
 
+    // A9.3 (decision D4): record of the one-time slot shrink, written only by the GPU thread.
+    struct ShrinkInfo { bool done = false; int before = 0, after = 0, drained = 0; long at_frame = 0;
+                        size_t free_before = 0, free_after = 0; double ms = 0.0; };
+    ShrinkInfo shrink;
+
     // ---- R workers: [pool wait] -> pop Q1 -> resize (or stage-in copy when the GPU resizes) into pinned in -> Q2 ----
     auto resize_func = [&](int id) {
         try {
@@ -281,6 +286,24 @@ void run_stage_pipeline(const StagePipelineConfig& cfg, InFlightPolicy* policy) 
             int limit = cfg.initial_limit;   // run-time in-flight limit (fixed without a policy)
             long done = 0;
 
+            // Complete the oldest frame. Only after D2H has finished may the tail read
+            // pairs.out(pair), so Q3 gets the packet only after wait(). Returns the completion time.
+            auto complete_oldest = [&]() -> Clock::time_point {
+                InFlight f = inflight.front();
+                inflight.pop_front();
+                const auto t0 = Clock::now();
+                const GpuBlurTimings t = slots.slot(f.slot).wait();
+                const auto t1 = Clock::now();
+                tracer.recordEvent(f.pkt.frame_id, "blur", "end", slot_names[f.slot]);
+                slots.release(f.slot);
+                gpu_st.wait_out_ms += ms_between(t0, t1);
+                gpu_st.frames++;
+                gpu_records.push_back({f.pkt.frame_id, f.slot, f.pkt.pair, ms_between(f.submitted, t1), t, limit, t1});
+                if (!q3.try_push(std::move(f.pkt)))
+                    throw std::runtime_error("Q3 push would block (pair-pool invariant violated)");
+                return t1;
+            };
+
             while (true) {
                 // 1) Fill free slots up to the limit. Block on Q2 only when nothing is on the GPU.
                 //    If the policy lowered the limit below the current in-flight count, nothing
@@ -296,7 +319,7 @@ void run_stage_pipeline(const StagePipelineConfig& cfg, InFlightPolicy* policy) 
                         break;                                       // nothing ready: complete oldest
                     }
                     const auto t0 = Clock::now();
-                    const int s = slots.acquire();                   // never blocks: < limit <= S in flight
+                    const int s = slots.acquire();                   // never blocks: < limit <= slots
                     tracer.recordEvent(pkt.frame_id, "blur", "start", slot_names[s]);
                     slots.slot(s).enqueue(pairs.in(pkt.pair), pairs.out(pkt.pair));
                     gpu_st.busy_ms += ms_between(t0, Clock::now());
@@ -305,24 +328,31 @@ void run_stage_pipeline(const StagePipelineConfig& cfg, InFlightPolicy* policy) 
                 // Reached with nothing in flight only after Q2 is finished and drained.
                 if (inflight.empty()) break;
 
-                // 2) Complete the oldest frame. Only after D2H has finished may the tail
-                //    read pairs.out(pair), so Q3 gets the packet only after wait().
-                InFlight f = inflight.front();
-                inflight.pop_front();
-                const auto t0 = Clock::now();
-                const GpuBlurTimings t = slots.slot(f.slot).wait();
-                const auto t1 = Clock::now();
-                tracer.recordEvent(f.pkt.frame_id, "blur", "end", slot_names[f.slot]);
-                slots.release(f.slot);
-                gpu_st.wait_out_ms += ms_between(t0, t1);
-                gpu_st.frames++;
-                gpu_records.push_back({f.pkt.frame_id, f.slot, f.pkt.pair, ms_between(f.submitted, t1), t, limit, t1});                
-                if (!q3.try_push(std::move(f.pkt)))
-                    throw std::runtime_error("Q3 push would block (pair-pool invariant violated)");
-
-                // 3) Policy (A9): may change the limit for the next submissions.
+                // 2) Complete the oldest frame.
+                const auto t1 = complete_oldest();
                 ++done;
-                if (policy) limit = std::clamp(policy->on_frame_done(done, t1, limit), 1, S);
+
+                // 3) Policy (A9): may change the limit, and once may ask to free unused slots.
+                if (policy) {
+                    limit = std::clamp(policy->on_frame_done(done, t1, limit), 1, slots.size());
+                    const int keep = policy->slots_to_keep();
+                    if (keep > 0 && keep < slots.size()) {
+                        // D4: drain every in-flight frame (all slots free), then destroy slots keep..
+                        const auto d0 = Clock::now();
+                        shrink.drained = static_cast<int>(inflight.size());
+                        while (!inflight.empty()) { complete_oldest(); ++done; }
+                        size_t total = 0;
+                        gpu_mem_info(shrink.free_before, total);
+                        shrink.before = slots.size();
+                        slots.shrink_to(keep);
+                        gpu_mem_info(shrink.free_after, total);
+                        shrink.after = keep;
+                        shrink.at_frame = done;
+                        shrink.ms = ms_between(d0, Clock::now());
+                        shrink.done = true;
+                        limit = std::min(limit, keep);
+                    }
+                }
             }
             q3.finish();
         } catch (const std::exception& e) { fatal("GPU thread", 0, e.what()); }
@@ -453,6 +483,12 @@ void run_stage_pipeline(const StagePipelineConfig& cfg, InFlightPolicy* policy) 
     line(r_role, num_resize, sum_stats(resize_st), "Q1 pop wait", "pool wait");
 
     if (policy) policy->report();
+    if (shrink.done)
+        std::printf("%s slots freed after frame %ld: %d -> %d (drained %d in-flight frames, %.2f ms incl. freeing); "
+                    "VRAM free %.1f -> %.1f MB (%.1f MB released)\n",
+                    name, shrink.at_frame, shrink.before, shrink.after, shrink.drained, shrink.ms,
+                    shrink.free_before / 1e6, shrink.free_after / 1e6,
+                    (static_cast<double>(shrink.free_after) - static_cast<double>(shrink.free_before)) / 1e6);
 }
 
 // A8: the stage pipeline with a fixed in-flight limit S. HPC_A8_CYCLE=<n> (development test,

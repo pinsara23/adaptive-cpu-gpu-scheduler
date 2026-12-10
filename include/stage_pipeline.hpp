@@ -17,8 +17,14 @@ public:
     // Called by the GPU thread (only) right after a frame completed (D2H finished) at time t.
     // done  = number of frames completed so far (1, 2, ...),
     // limit = in-flight limit in force when that frame completed.
-    // Returns the limit for the next submissions; the pipeline clamps it to [1, pool_streams].
+    // Returns the limit for the next submissions; the pipeline clamps it to [1, slots].
     virtual int on_frame_done(long done, Clock::time_point t, int limit) = 0;
+
+    // Called by the GPU thread right after on_frame_done. Returns how many GPU slots the policy
+    // still needs (0 = no change). If it is smaller than the current pool, the GPU thread stops
+    // submitting, completes every in-flight frame, destroys the other slots (frees their VRAM)
+    // and continues; the policy must not return a limit above that number afterwards (A9.3, D4).
+    virtual int slots_to_keep() { return 0; }
 
     // Called once after the run, after timing has stopped: print / write the policy's report.
     virtual void report() {}

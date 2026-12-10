@@ -3,8 +3,12 @@
 // Chooses the number of GPU frames in flight S for the A8 stage pipeline by itself, ONLINE on
 // the real frames of the run (decision D1). Decision rule (revised 2026-12-10, user-approved):
 //   explore: candidates in interleaved rounds (snake order) -> S_b = best median ms/frame;
-//   confirm (going DOWN needs unanimous evidence): the next smaller candidate c is measured in
-//     back-to-back pairs with S_b; c is accepted only if EVERY paired ratio
+//   occupancy step-down (A9.3b): during the explore windows at the LARGEST candidate the limit
+//     does not restrict the GPU, so the frames on the GPU at each completion show its natural
+//     demand; if the smallest candidate >= its occ_pct percentile is below S_b, the limit is not
+//     the bottleneck and A9 steps down to that candidate without a speed comparison;
+//   confirm (going DOWN on speed needs unanimous evidence): the next smaller candidate c is
+//     measured in back-to-back pairs with S_b; c is accepted only if EVERY paired ratio
 //     ms/frame(c) / ms/frame(S_b) <= 1 + tol; repeated downward (always against S_b);
 //   recheck (going UP needs a majority): every recheck_ms the chosen S is paired with the next
 //     larger candidate; move up if the MEDIAN ratio ms/frame(S) / ms/frame(2S) >= 1 + tol.
@@ -21,8 +25,9 @@
 //
 // Env (optional): HPC_A9_SMAX (16), HPC_A9_ROUNDS (3), HPC_A9_SETTLE (8), HPC_A9_MIN_FRAMES (24),
 //   HPC_A9_MIN_MS (20), HPC_A9_PAIRS (3), HPC_A9_TOL_PCT (5), HPC_A9_RECHECK_MS (500, 0 = off),
-//   HPC_A9_SHRINK (1, 0 = keep all slots), HPC_A9_VRAM_MARGIN_MB (256), HPC_A9_PINNED_MB
-//   (10% of physical RAM); HPC_A8_SLACK and HPC_A8_PIN apply as in A8. CUDA builds only.
+//   HPC_A9_OCC_PCT (95, 0 = off), HPC_A9_SHRINK (1, 0 = keep all slots), HPC_A9_VRAM_MARGIN_MB
+//   (256), HPC_A9_PINNED_MB (10% of physical RAM); HPC_A8_SLACK and HPC_A8_PIN apply as in A8.
+//   CUDA builds only.
 
 #include "pipeline.hpp"
 #include "stage_pipeline.hpp"
@@ -31,6 +36,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
@@ -90,6 +96,7 @@ public:
         int pairs = 3;            // back-to-back pairs per confirm / recheck
         double tol = 0.05;        // materiality threshold (ratio 1 + tol)
         double recheck_ms = 500.0;
+        int occ_pct = 95;         // occupancy percentile for the step-down (0 = off)
         bool shrink = true;       // D4: free unused slots after the decision
         std::string csv_path;
     };
@@ -105,7 +112,7 @@ public:
 
     int initial_limit() const { return single_ ? chosen_ : plan_.front().S; }
 
-    int on_frame_done(long done, Clock::time_point t, int limit) override {
+    int on_frame_done(long done, Clock::time_point t, int limit, int in_flight) override {
         if (single_) return chosen_;
         if (first_done_ < 0) { first_done_ = done; first_t_ = t; }
 
@@ -120,6 +127,7 @@ public:
             return cur_.S;
         }
         ++cur_.frames;       // measure
+        if (phase_ == Phase::Explore && cur_.S == p_.cands.back()) occ_.push_back(in_flight);
         const double el = ms_between(w_start_, t);
         if (cur_.frames < p_.min_frames || el < p_.min_ms) return cur_.S;
 
@@ -151,8 +159,9 @@ public:
             return;
         }
         std::printf("A9 tuning settings: rounds %d, pairs %d, tol %.1f%%, settle >= %d frames, window >= %d "
-                    "frames and >= %.1f ms, recheck every %.0f ms, free unused slots %s\n", p_.rounds, p_.pairs,
-                    p_.tol * 100.0, p_.settle, p_.min_frames, p_.min_ms, p_.recheck_ms, p_.shrink ? "yes" : "no");
+                    "frames and >= %.1f ms, recheck every %.0f ms, occupancy p%d, free unused slots %s\n",
+                    p_.rounds, p_.pairs, p_.tol * 100.0, p_.settle, p_.min_frames, p_.min_ms, p_.recheck_ms,
+                    p_.occ_pct, p_.shrink ? "yes" : "no");
         explore_stats();
         if (!decided_) {
             if (phase_ == Phase::Explore)
@@ -171,6 +180,11 @@ public:
         }
         if (best_ >= 0)
             std::printf("A9 explore: best median S=%d\n", p_.cands[static_cast<size_t>(best_)]);
+        if (occ_checked_)
+            std::printf("A9 occupancy at S=%d (explore, %zu completions): mean %.2f, p%d %d, max %d frames on "
+                        "the GPU -> %s\n", p_.cands.back(), occ_.size(), occ_mean_, p_.occ_pct, occ_q_, occ_max_,
+                        occ_used_ ? "limit not binding, step down without speed comparison"
+                                  : "no occupancy step-down (demand reaches the best S)");
         for (const PairResult& r : results_) {
             std::printf("A9 %s S=%d vs S=%d: paired ms/frame ratios", r.phase, r.a, r.b);
             for (double x : r.ratios) std::printf(" %.3f", x);
@@ -181,9 +195,10 @@ public:
             const double span = ms_between(first_t_, decide_t_);
             const long frames = decide_done_ - first_done_;
             const double mpf = stats_[index_of(decided_S_)].med;
-            std::printf("A9 chosen S=%d after %ld tuning frames (%.1f ms of the run); estimated tuning "
+            std::printf("A9 chosen S=%d (%s) after %ld tuning frames (%.1f ms of the run); estimated tuning "
                         "overhead vs chosen S: %.1f ms; decision time %.1f us\n",
-                        decided_S_, frames, span, span - frames * mpf, decision_us_);
+                        decided_S_, occ_used_ ? "occupancy" : "speed", frames, span, span - frames * mpf,
+                        decision_us_);
             std::printf("A9 rechecks: %d, moved up %d time(s); final S=%d; slots kept %d of %d\n",
                         checks_, ups_, chosen_, pool_, p_.cands.back());
         }
@@ -258,6 +273,25 @@ private:
                 best_ = static_cast<int>(c);
     }
 
+    // Occupancy step-down: returns the candidate covering the occ_pct percentile of the natural
+    // demand measured at the largest candidate, or -1 if disabled / no data.
+    int occupancy_candidate() {
+        if (p_.occ_pct <= 0 || occ_.empty()) return -1;
+        std::vector<int> v = occ_;
+        std::sort(v.begin(), v.end());
+        const size_t n = v.size();
+        size_t k = static_cast<size_t>(std::ceil(p_.occ_pct / 100.0 * static_cast<double>(n)));
+        k = std::min(std::max<size_t>(k, 1), n);
+        occ_q_ = v[k - 1];
+        occ_max_ = v.back();
+        double sum = 0.0;
+        for (int x : v) sum += x;
+        occ_mean_ = sum / static_cast<double>(n);
+        occ_checked_ = true;
+        for (int c : p_.cands) if (c >= occ_q_) return c;
+        return p_.cands.back();
+    }
+
     int try_step_down(long done, Clock::time_point t, int prev) {
         const int c = next_down(chosen_);
         if (c < 0) return finish(done, t);
@@ -292,6 +326,12 @@ private:
             explore_stats();
             ref_ = p_.cands[static_cast<size_t>(best_)];
             chosen_ = ref_;
+            const int occ = occupancy_candidate();
+            if (occ > 0 && occ < ref_) {     // limit not binding: no speed comparison needed
+                chosen_ = occ;
+                occ_used_ = true;
+                return finish(done, t);
+            }
             return try_step_down(done, t, prev);
         }
         if (phase_ == Phase::Confirm) {   // unanimous: every pair within tolerance
@@ -319,8 +359,12 @@ private:
     std::vector<Window> log_;
     Window cur_{"explore", 0, 1};
     bool single_ = false, in_window_ = false, measuring_ = false, decided_ = false, shrink_sent_ = false;
+    bool occ_checked_ = false, occ_used_ = false;
     int settled_ = 0, settle_target_ = 0;
     int chosen_ = 1, ref_ = 1, test_ = 1, decided_S_ = 1, best_ = -1, checks_ = 0, ups_ = 0, pool_ = 1;
+    int occ_q_ = 0, occ_max_ = 0;
+    double occ_mean_ = 0.0;
+    std::vector<int> occ_;
     Clock::time_point w_start_, first_t_, decide_t_, next_check_t_;
     long first_done_ = -1, decide_done_ = 0;
     double decision_us_ = 0.0;
@@ -407,6 +451,8 @@ void run_a9_autotune_pipeline(const std::string& input_path, const std::string& 
     p.pairs = static_cast<int>(env_long("HPC_A9_PAIRS", 3, 1));
     p.tol = static_cast<double>(env_long("HPC_A9_TOL_PCT", 5, 0)) / 100.0;
     p.recheck_ms = static_cast<double>(env_long("HPC_A9_RECHECK_MS", 500, 0));
+    p.occ_pct = static_cast<int>(env_long("HPC_A9_OCC_PCT", 95, 0));
+    if (p.occ_pct > 100) throw std::invalid_argument("HPC_A9_OCC_PCT must be 0..100");
     p.shrink = env_long("HPC_A9_SHRINK", 1, 0) != 0;
     p.csv_path = "../traces/a9_tuning.csv";
 

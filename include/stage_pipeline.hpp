@@ -15,10 +15,12 @@ public:
     virtual ~InFlightPolicy() = default;
 
     // Called by the GPU thread (only) right after a frame completed (D2H finished) at time t.
-    // done  = number of frames completed so far (1, 2, ...),
-    // limit = in-flight limit in force when that frame completed.
+    // done      = number of frames completed so far (1, 2, ...),
+    // limit     = in-flight limit in force when that frame completed,
+    // in_flight = frames that were on the GPU when it completed, including itself (>= 1)
+    //             (A9.3b: the GPU's natural demand when the limit does not restrict it).
     // Returns the limit for the next submissions; the pipeline clamps it to [1, slots].
-    virtual int on_frame_done(long done, Clock::time_point t, int limit) = 0;
+    virtual int on_frame_done(long done, Clock::time_point t, int limit, int in_flight) = 0;
 
     // Called by the GPU thread right after on_frame_done. Returns how many GPU slots the policy
     // still needs (0 = no change). If it is smaller than the current pool, the GPU thread stops

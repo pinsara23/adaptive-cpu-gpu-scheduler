@@ -126,7 +126,7 @@ public:
     CyclePolicy(int max_limit, int step)
         : max_(max_limit), step_(step), frames_at_(static_cast<size_t>(max_limit) + 1, 0) {}
 
-    int on_frame_done(long done, Clock::time_point, int limit) override {
+        int on_frame_done(long done, Clock::time_point, int limit, int /*in_flight*/) override {
         frames_at_[static_cast<size_t>(limit)]++;
         if (done % step_ != 0) return limit;
         ++changes_;
@@ -334,7 +334,9 @@ void run_stage_pipeline(const StagePipelineConfig& cfg, InFlightPolicy* policy) 
 
                 // 3) Policy (A9): may change the limit, and once may ask to free unused slots.
                 if (policy) {
-                    limit = std::clamp(policy->on_frame_done(done, t1, limit), 1, slots.size());
+                    limit = std::clamp(policy->on_frame_done(done, t1, limit,
+                                                             static_cast<int>(inflight.size()) + 1),
+                                       1, slots.size());
                     const int keep = policy->slots_to_keep();
                     if (keep > 0 && keep < slots.size()) {
                         // D4: drain every in-flight frame (all slots free), then destroy slots keep..

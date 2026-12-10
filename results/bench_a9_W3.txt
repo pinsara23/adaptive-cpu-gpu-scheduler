@@ -1,0 +1,41 @@
+# commit=ffc1362 mode=noenc uncommitted_files=0 governor=powersave profile=performance ac=1 malloc_tune=on build=Release gpu=NVIDIA_GeForce_RTX_3050_Laptop_GPU
+warm-up pass (discarded)...
+  run 1  A8 4 1 2 --gpu=all: 0.167936s
+  run 1  A8 4 1 8 --gpu=all: 0.12763s
+  run 1  A9 4 1 --gpu=all: 0.144851s
+  run 2  A8 4 1 2 --gpu=all: 0.172259s
+  run 2  A8 4 1 8 --gpu=all: 0.131103s
+  run 2  A9 4 1 --gpu=all: 0.160403s
+  run 3  A8 4 1 2 --gpu=all: 0.16803s
+  run 3  A8 4 1 8 --gpu=all: 0.135163s
+  run 3  A9 4 1 --gpu=all: 0.147487s
+  run 4  A8 4 1 2 --gpu=all: 0.159174s
+  run 4  A8 4 1 8 --gpu=all: 0.13442s
+  run 4  A9 4 1 --gpu=all: 0.145804s
+  run 5  A8 4 1 2 --gpu=all: 0.164975s
+  run 5  A8 4 1 8 --gpu=all: 0.12639s
+  run 5  A9 4 1 --gpu=all: 0.143765s
+  run 6  A8 4 1 2 --gpu=all: 0.167346s
+  run 6  A8 4 1 8 --gpu=all: 0.127255s
+  run 6  A9 4 1 --gpu=all: 0.14582s
+  run 7  A8 4 1 2 --gpu=all: 0.172512s
+  run 7  A8 4 1 8 --gpu=all: 0.128199s
+  run 7  A9 4 1 --gpu=all: 0.144477s
+  run 8  A8 4 1 2 --gpu=all: 0.159677s
+  run 8  A8 4 1 8 --gpu=all: 0.126207s
+  run 8  A9 4 1 --gpu=all: 0.142973s
+  run 9  A8 4 1 2 --gpu=all: 0.158885s
+  run 9  A8 4 1 8 --gpu=all: 0.125175s
+  run 9  A9 4 1 --gpu=all: 0.14231s
+  run 10  A8 4 1 2 --gpu=all: 0.164626s
+  run 10  A8 4 1 8 --gpu=all: 0.127302s
+  run 10  A9 4 1 --gpu=all: 0.144047s
+
+algo wk      gpu        median_s     min     max  spread%  speedup  sys_s   faults  rss_MB
+A8   4/1/2   all           0.166   0.159   0.173      8.2     1.00   0.22    37026     259
+A8   4/1/8   all           0.127   0.125   0.135      7.8     1.30   0.23    40455     272
+A9   4/1     all           0.145   0.142   0.160     12.5     1.15   0.23    44463     288
+
+A9 4/1 all: chosen - x10 | final - x10
+
+raw data: results/cpu_bench_noenc_20261210_121034.csv

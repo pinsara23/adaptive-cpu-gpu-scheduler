@@ -1,0 +1,97 @@
+# commit=ffc1362 mode=noenc uncommitted_files=0 governor=powersave profile=performance ac=1 malloc_tune=on build=Release gpu=NVIDIA_GeForce_RTX_3050_Laptop_GPU
+warm-up pass (discarded)...
+  run 1  A8 4 1 2 --gpu=front --input=../videos/input_x10.mp4: 5.27687s
+  run 1  A8 4 1 8 --gpu=front --input=../videos/input_x10.mp4: 5.18667s
+  run 1  A8 4 1 16 --gpu=front --input=../videos/input_x10.mp4: 5.16199s
+  run 1  A9 4 1 --gpu=front --input=../videos/input_x10.mp4: 5.09386s  (A9 chosen S=2, final S=2)
+  run 1  A8 4 1 2 --gpu=clahe --input=../videos/input_x10.mp4: 2.45935s
+  run 1  A8 4 1 8 --gpu=clahe --input=../videos/input_x10.mp4: 2.48525s
+  run 1  A8 4 1 16 --gpu=clahe --input=../videos/input_x10.mp4: 2.53356s
+  run 1  A9 4 1 --gpu=clahe --input=../videos/input_x10.mp4: 2.47834s  (A9 chosen S=1, final S=1)
+  run 2  A8 4 1 2 --gpu=front --input=../videos/input_x10.mp4: 5.19064s
+  run 2  A8 4 1 8 --gpu=front --input=../videos/input_x10.mp4: 4.98356s
+  run 2  A8 4 1 16 --gpu=front --input=../videos/input_x10.mp4: 5.11503s
+  run 2  A9 4 1 --gpu=front --input=../videos/input_x10.mp4: 5.05441s  (A9 chosen S=2, final S=2)
+  run 2  A8 4 1 2 --gpu=clahe --input=../videos/input_x10.mp4: 2.43649s
+  run 2  A8 4 1 8 --gpu=clahe --input=../videos/input_x10.mp4: 2.49611s
+  run 2  A8 4 1 16 --gpu=clahe --input=../videos/input_x10.mp4: 2.58002s
+  run 2  A9 4 1 --gpu=clahe --input=../videos/input_x10.mp4: 2.47081s  (A9 chosen S=4, final S=4)
+  run 3  A8 4 1 2 --gpu=front --input=../videos/input_x10.mp4: 5.17199s
+  run 3  A8 4 1 8 --gpu=front --input=../videos/input_x10.mp4: 5.1504s
+  run 3  A8 4 1 16 --gpu=front --input=../videos/input_x10.mp4: 5.10736s
+  run 3  A9 4 1 --gpu=front --input=../videos/input_x10.mp4: 4.91032s  (A9 chosen S=2, final S=2)
+  run 3  A8 4 1 2 --gpu=clahe --input=../videos/input_x10.mp4: 2.42045s
+  run 3  A8 4 1 8 --gpu=clahe --input=../videos/input_x10.mp4: 2.46452s
+  run 3  A8 4 1 16 --gpu=clahe --input=../videos/input_x10.mp4: 2.49475s
+  run 3  A9 4 1 --gpu=clahe --input=../videos/input_x10.mp4: 2.46204s  (A9 chosen S=1, final S=1)
+  run 4  A8 4 1 2 --gpu=front --input=../videos/input_x10.mp4: 5.16606s
+  run 4  A8 4 1 8 --gpu=front --input=../videos/input_x10.mp4: 5.16581s
+  run 4  A8 4 1 16 --gpu=front --input=../videos/input_x10.mp4: 5.13789s
+  run 4  A9 4 1 --gpu=front --input=../videos/input_x10.mp4: 5.05607s  (A9 chosen S=1, final S=1)
+  run 4  A8 4 1 2 --gpu=clahe --input=../videos/input_x10.mp4: 2.47597s
+  run 4  A8 4 1 8 --gpu=clahe --input=../videos/input_x10.mp4: 2.49592s
+  run 4  A8 4 1 16 --gpu=clahe --input=../videos/input_x10.mp4: 2.45622s
+  run 4  A9 4 1 --gpu=clahe --input=../videos/input_x10.mp4: 2.45832s  (A9 chosen S=2, final S=2)
+  run 5  A8 4 1 2 --gpu=front --input=../videos/input_x10.mp4: 5.18681s
+  run 5  A8 4 1 8 --gpu=front --input=../videos/input_x10.mp4: 5.17608s
+  run 5  A8 4 1 16 --gpu=front --input=../videos/input_x10.mp4: 5.06565s
+  run 5  A9 4 1 --gpu=front --input=../videos/input_x10.mp4: 4.89891s  (A9 chosen S=2, final S=2)
+  run 5  A8 4 1 2 --gpu=clahe --input=../videos/input_x10.mp4: 2.50662s
+  run 5  A8 4 1 8 --gpu=clahe --input=../videos/input_x10.mp4: 2.46619s
+  run 5  A8 4 1 16 --gpu=clahe --input=../videos/input_x10.mp4: 2.47458s
+  run 5  A9 4 1 --gpu=clahe --input=../videos/input_x10.mp4: 2.4655s  (A9 chosen S=1, final S=1)
+  run 6  A8 4 1 2 --gpu=front --input=../videos/input_x10.mp4: 5.1732s
+  run 6  A8 4 1 8 --gpu=front --input=../videos/input_x10.mp4: 5.1404s
+  run 6  A8 4 1 16 --gpu=front --input=../videos/input_x10.mp4: 5.12684s
+  run 6  A9 4 1 --gpu=front --input=../videos/input_x10.mp4: 5.09923s  (A9 chosen S=2, final S=2)
+  run 6  A8 4 1 2 --gpu=clahe --input=../videos/input_x10.mp4: 2.47835s
+  run 6  A8 4 1 8 --gpu=clahe --input=../videos/input_x10.mp4: 2.51237s
+  run 6  A8 4 1 16 --gpu=clahe --input=../videos/input_x10.mp4: 2.5087s
+  run 6  A9 4 1 --gpu=clahe --input=../videos/input_x10.mp4: 2.53888s  (A9 chosen S=1, final S=1)
+  run 7  A8 4 1 2 --gpu=front --input=../videos/input_x10.mp4: 5.17104s
+  run 7  A8 4 1 8 --gpu=front --input=../videos/input_x10.mp4: 5.21456s
+  run 7  A8 4 1 16 --gpu=front --input=../videos/input_x10.mp4: 5.14349s
+  run 7  A9 4 1 --gpu=front --input=../videos/input_x10.mp4: 5.10634s  (A9 chosen S=1, final S=1)
+  run 7  A8 4 1 2 --gpu=clahe --input=../videos/input_x10.mp4: 2.55135s
+  run 7  A8 4 1 8 --gpu=clahe --input=../videos/input_x10.mp4: 2.48903s
+  run 7  A8 4 1 16 --gpu=clahe --input=../videos/input_x10.mp4: 2.50674s
+  run 7  A9 4 1 --gpu=clahe --input=../videos/input_x10.mp4: 2.52234s  (A9 chosen S=2, final S=2)
+  run 8  A8 4 1 2 --gpu=front --input=../videos/input_x10.mp4: 5.23322s
+  run 8  A8 4 1 8 --gpu=front --input=../videos/input_x10.mp4: 5.18836s
+  run 8  A8 4 1 16 --gpu=front --input=../videos/input_x10.mp4: 5.06685s
+  run 8  A9 4 1 --gpu=front --input=../videos/input_x10.mp4: 5.19583s  (A9 chosen S=1, final S=1)
+  run 8  A8 4 1 2 --gpu=clahe --input=../videos/input_x10.mp4: 2.50994s
+  run 8  A8 4 1 8 --gpu=clahe --input=../videos/input_x10.mp4: 2.51104s
+  run 8  A8 4 1 16 --gpu=clahe --input=../videos/input_x10.mp4: 2.65118s
+  run 8  A9 4 1 --gpu=clahe --input=../videos/input_x10.mp4: 2.52985s  (A9 chosen S=1, final S=2)
+  run 9  A8 4 1 2 --gpu=front --input=../videos/input_x10.mp4: 5.30643s
+  run 9  A8 4 1 8 --gpu=front --input=../videos/input_x10.mp4: 5.1826s
+  run 9  A8 4 1 16 --gpu=front --input=../videos/input_x10.mp4: 5.17306s
+  run 9  A9 4 1 --gpu=front --input=../videos/input_x10.mp4: 5.1051s  (A9 chosen S=1, final S=1)
+  run 9  A8 4 1 2 --gpu=clahe --input=../videos/input_x10.mp4: 2.43583s
+  run 9  A8 4 1 8 --gpu=clahe --input=../videos/input_x10.mp4: 2.47175s
+  run 9  A8 4 1 16 --gpu=clahe --input=../videos/input_x10.mp4: 2.47425s
+  run 9  A9 4 1 --gpu=clahe --input=../videos/input_x10.mp4: 2.55449s  (A9 chosen S=1, final S=1)
+  run 10  A8 4 1 2 --gpu=front --input=../videos/input_x10.mp4: 5.05345s
+  run 10  A8 4 1 8 --gpu=front --input=../videos/input_x10.mp4: 5.21671s
+  run 10  A8 4 1 16 --gpu=front --input=../videos/input_x10.mp4: 4.99767s
+  run 10  A9 4 1 --gpu=front --input=../videos/input_x10.mp4: 5.1244s  (A9 chosen S=1, final S=1)
+  run 10  A8 4 1 2 --gpu=clahe --input=../videos/input_x10.mp4: 2.42547s
+  run 10  A8 4 1 8 --gpu=clahe --input=../videos/input_x10.mp4: 2.4984s
+  run 10  A8 4 1 16 --gpu=clahe --input=../videos/input_x10.mp4: 2.44456s
+  run 10  A9 4 1 --gpu=clahe --input=../videos/input_x10.mp4: 2.58858s  (A9 chosen S=1, final S=2)
+
+algo wk      gpu        median_s     min     max  spread%  speedup  sys_s   faults  rss_MB
+A8   4/1/2   front         5.180   5.053   5.306      4.9     1.00   0.34    48008     301
+A8   4/1/8   front         5.179   4.984   5.217      4.5     1.00   0.36    51136     314
+A8   4/1/16  front         5.121   4.998   5.173      3.4     1.01   0.37    55178     329
+A9   4/1     front         5.097   4.899   5.196      5.8     1.02   0.38    55241     329
+A8   4/1/2   clahe         2.468   2.420   2.551      5.3     2.10   0.34    48156     302
+A8   4/1/8   clahe         2.492   2.465   2.512      1.9     2.08   0.35    51198     314
+A8   4/1/16  clahe         2.501   2.445   2.651      8.3     2.07   0.35    55434     331
+A9   4/1     clahe         2.500   2.458   2.589      5.2     2.07   0.35    55336     330
+
+A9 4/1 front: chosen S=1 x5, S=2 x5 | final S=1 x5, S=2 x5
+A9 4/1 clahe: chosen S=1 x7, S=2 x2, S=4 x1 | final S=1 x5, S=2 x4, S=4 x1
+
+raw data: results/cpu_bench_noenc_20261210_120428.csv

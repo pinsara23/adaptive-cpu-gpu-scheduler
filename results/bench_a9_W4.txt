@@ -1,0 +1,26 @@
+# commit=ffc1362 mode=noenc uncommitted_files=0 governor=powersave profile=performance ac=1 malloc_tune=on build=Release gpu=NVIDIA_GeForce_RTX_3050_Laptop_GPU
+warm-up pass (discarded)...
+  run 1  A8 4 1 2 --gpu=all --input=../videos/input_x100.mp4: 14.8507s
+  run 1  A8 4 1 8 --gpu=all --input=../videos/input_x100.mp4: 11.8076s
+  run 1  A9 4 1 --gpu=all --input=../videos/input_x100.mp4: 11.8806s  (A9 chosen S=8, final S=8)
+  run 2  A8 4 1 2 --gpu=all --input=../videos/input_x100.mp4: 14.9761s
+  run 2  A8 4 1 8 --gpu=all --input=../videos/input_x100.mp4: 11.7951s
+  run 2  A9 4 1 --gpu=all --input=../videos/input_x100.mp4: 12.0024s  (A9 chosen S=4, final S=8)
+  run 3  A8 4 1 2 --gpu=all --input=../videos/input_x100.mp4: 14.8681s
+  run 3  A8 4 1 8 --gpu=all --input=../videos/input_x100.mp4: 11.8675s
+  run 3  A9 4 1 --gpu=all --input=../videos/input_x100.mp4: 11.8578s  (A9 chosen S=8, final S=8)
+  run 4  A8 4 1 2 --gpu=all --input=../videos/input_x100.mp4: 14.9923s
+  run 4  A8 4 1 8 --gpu=all --input=../videos/input_x100.mp4: 11.8431s
+  run 4  A9 4 1 --gpu=all --input=../videos/input_x100.mp4: 11.8522s  (A9 chosen S=8, final S=8)
+  run 5  A8 4 1 2 --gpu=all --input=../videos/input_x100.mp4: 15.107s
+  run 5  A8 4 1 8 --gpu=all --input=../videos/input_x100.mp4: 11.835s
+  run 5  A9 4 1 --gpu=all --input=../videos/input_x100.mp4: 11.8603s  (A9 chosen S=8, final S=8)
+
+algo wk      gpu        median_s     min     max  spread%  speedup  sys_s   faults  rss_MB
+A8   4/1/2   all          14.976  14.851  15.107      1.7     1.00   1.46    65235     368
+A8   4/1/8   all          11.835  11.795  11.867      0.6     1.27   1.49    70294     388
+A9   4/1     all          11.860  11.852  12.002      1.3     1.26   1.43    72796     397
+
+A9 4/1 all: chosen S=4 x1, S=8 x4 | final S=8 x5
+
+raw data: results/cpu_bench_noenc_20261210_121049.csv

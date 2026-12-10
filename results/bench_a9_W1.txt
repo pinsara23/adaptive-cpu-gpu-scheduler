@@ -1,0 +1,63 @@
+# commit=ffc1362 mode=noenc uncommitted_files=0 governor=powersave profile=performance ac=1 malloc_tune=on build=Release gpu=NVIDIA_GeForce_RTX_3050_Laptop_GPU
+warm-up pass (discarded)...
+  run 1  A8 4 1 2 --gpu=all --input=../videos/input_x10.mp4: 1.52115s
+  run 1  A8 4 1 4 --gpu=all --input=../videos/input_x10.mp4: 1.16924s
+  run 1  A8 4 1 8 --gpu=all --input=../videos/input_x10.mp4: 1.13713s
+  run 1  A8 4 1 16 --gpu=all --input=../videos/input_x10.mp4: 1.15249s
+  run 1  A9 4 1 --gpu=all --input=../videos/input_x10.mp4: 1.18344s  (A9 chosen S=8, final S=8)
+  run 2  A8 4 1 2 --gpu=all --input=../videos/input_x10.mp4: 1.47555s
+  run 2  A8 4 1 4 --gpu=all --input=../videos/input_x10.mp4: 1.16526s
+  run 2  A8 4 1 8 --gpu=all --input=../videos/input_x10.mp4: 1.13392s
+  run 2  A8 4 1 16 --gpu=all --input=../videos/input_x10.mp4: 1.14866s
+  run 2  A9 4 1 --gpu=all --input=../videos/input_x10.mp4: 1.18254s  (A9 chosen S=8, final S=8)
+  run 3  A8 4 1 2 --gpu=all --input=../videos/input_x10.mp4: 1.49964s
+  run 3  A8 4 1 4 --gpu=all --input=../videos/input_x10.mp4: 1.16808s
+  run 3  A8 4 1 8 --gpu=all --input=../videos/input_x10.mp4: 1.13749s
+  run 3  A8 4 1 16 --gpu=all --input=../videos/input_x10.mp4: 1.16243s
+  run 3  A9 4 1 --gpu=all --input=../videos/input_x10.mp4: 1.19063s  (A9 chosen S=8, final S=8)
+  run 4  A8 4 1 2 --gpu=all --input=../videos/input_x10.mp4: 1.50288s
+  run 4  A8 4 1 4 --gpu=all --input=../videos/input_x10.mp4: 1.16262s
+  run 4  A8 4 1 8 --gpu=all --input=../videos/input_x10.mp4: 1.13521s
+  run 4  A8 4 1 16 --gpu=all --input=../videos/input_x10.mp4: 1.16498s
+  run 4  A9 4 1 --gpu=all --input=../videos/input_x10.mp4: 1.2247s  (A9 chosen S=4, final S=4)
+  run 5  A8 4 1 2 --gpu=all --input=../videos/input_x10.mp4: 1.51702s
+  run 5  A8 4 1 4 --gpu=all --input=../videos/input_x10.mp4: 1.17984s
+  run 5  A8 4 1 8 --gpu=all --input=../videos/input_x10.mp4: 1.15328s
+  run 5  A8 4 1 16 --gpu=all --input=../videos/input_x10.mp4: 1.17464s
+  run 5  A9 4 1 --gpu=all --input=../videos/input_x10.mp4: 1.20857s  (A9 chosen S=8, final S=8)
+  run 6  A8 4 1 2 --gpu=all --input=../videos/input_x10.mp4: 1.52243s
+  run 6  A8 4 1 4 --gpu=all --input=../videos/input_x10.mp4: 1.18423s
+  run 6  A8 4 1 8 --gpu=all --input=../videos/input_x10.mp4: 1.1542s
+  run 6  A8 4 1 16 --gpu=all --input=../videos/input_x10.mp4: 1.1691s
+  run 6  A9 4 1 --gpu=all --input=../videos/input_x10.mp4: 1.21145s  (A9 chosen S=8, final S=8)
+  run 7  A8 4 1 2 --gpu=all --input=../videos/input_x10.mp4: 1.48969s
+  run 7  A8 4 1 4 --gpu=all --input=../videos/input_x10.mp4: 1.17726s
+  run 7  A8 4 1 8 --gpu=all --input=../videos/input_x10.mp4: 1.16647s
+  run 7  A8 4 1 16 --gpu=all --input=../videos/input_x10.mp4: 1.18332s
+  run 7  A9 4 1 --gpu=all --input=../videos/input_x10.mp4: 1.22214s  (A9 chosen S=8, final S=8)
+  run 8  A8 4 1 2 --gpu=all --input=../videos/input_x10.mp4: 1.46471s
+  run 8  A8 4 1 4 --gpu=all --input=../videos/input_x10.mp4: 1.17828s
+  run 8  A8 4 1 8 --gpu=all --input=../videos/input_x10.mp4: 1.16589s
+  run 8  A8 4 1 16 --gpu=all --input=../videos/input_x10.mp4: 1.18306s
+  run 8  A9 4 1 --gpu=all --input=../videos/input_x10.mp4: 1.21593s  (A9 chosen S=8, final S=8)
+  run 9  A8 4 1 2 --gpu=all --input=../videos/input_x10.mp4: 1.49423s
+  run 9  A8 4 1 4 --gpu=all --input=../videos/input_x10.mp4: 1.18485s
+  run 9  A8 4 1 8 --gpu=all --input=../videos/input_x10.mp4: 1.15815s
+  run 9  A8 4 1 16 --gpu=all --input=../videos/input_x10.mp4: 1.17881s
+  run 9  A9 4 1 --gpu=all --input=../videos/input_x10.mp4: 1.21345s  (A9 chosen S=8, final S=8)
+  run 10  A8 4 1 2 --gpu=all --input=../videos/input_x10.mp4: 1.47405s
+  run 10  A8 4 1 4 --gpu=all --input=../videos/input_x10.mp4: 1.1882s
+  run 10  A8 4 1 8 --gpu=all --input=../videos/input_x10.mp4: 1.15867s
+  run 10  A8 4 1 16 --gpu=all --input=../videos/input_x10.mp4: 1.18094s
+  run 10  A9 4 1 --gpu=all --input=../videos/input_x10.mp4: 1.2111s  (A9 chosen S=8, final S=8)
+
+algo wk      gpu        median_s     min     max  spread%  speedup  sys_s   faults  rss_MB
+A8   4/1/2   all           1.497   1.465   1.522      3.9     1.00   0.34    41192     274
+A8   4/1/4   all           1.178   1.163   1.188      2.2     1.27   0.32    42202     278
+A8   4/1/8   all           1.154   1.134   1.166      2.8     1.30   0.33    45256     290
+A8   4/1/16  all           1.172   1.149   1.183      3.0     1.28   0.35    49430     306
+A9   4/1     all           1.211   1.183   1.225      3.5     1.24   0.34    49134     305
+
+A9 4/1 all: chosen S=4 x1, S=8 x9 | final S=4 x1, S=8 x9
+
+raw data: results/cpu_bench_noenc_20261210_120301.csv
